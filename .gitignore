@@ -7,3 +7,10 @@ relay_evm_wallets.json
 __pycache__/
 .venv/
 node_modules/
+config.local.json
+deploy-v*.js
+rollback-*.js
+shadow_log.jsonl
+shadow_cursor.json*
+.tmp_pull_*/
+.tools/

@@ -1,2 +1,54 @@
 # fomo
-fomo: copy-trading and on-chain signal strategy
+
+A Cloudflare Worker that receives Solana transaction webhooks for a configured watch list, drops noise, and records each real trade as a row in a D1 `shadow_trades` table. It can also forward trade alerts to a webhook, but forwarding is off by default. The Worker never trades.
+
+## Layout
+
+| File | Purpose |
+| --- | --- |
+| `worker.js` | The Worker: webhook intake, dedupe, filters, trade classification, liquidity and cross-chain lookups, admin endpoints. |
+| `schema.sql` | D1 schema. |
+| `test_v10s.mjs` | Offline tests for the Worker. Every address, trader, and amount in them is a fake fixture. |
+| `build_deploy.py` | Writes a deploy snippet for the Cloudflare API from `worker.js` and your settings. It does not deploy anything. |
+| `common.py` | Settings loader and admin HTTP client shared by the helper scripts. |
+| `check_log.py` | Shows recent Worker events through the admin API. |
+| `pull_shadow.py` | Appends new `shadow_trades` rows to a local JSONL log. `test_pull_shadow.py` tests it offline. |
+| `config.example.json` | Every setting name, with placeholders only. |
+
+## Run the checks
+
+```sh
+./scripts/verify.sh
+```
+
+This needs Node.js 22 or later and Python 3. It runs the Worker and helper tests, then the secret scan. CI runs the same script.
+
+The secret scan has two parts:
+
+- `scripts/scan_wallets.py` checks tracked files and every blob in git history. It looks for EVM addresses, 64-character hex keys, Solana-style base58 addresses and keys, and bech32 addresses. A value passes only if it is obviously fake (an EVM or hex value with at most four distinct digits, or a base58 value with a run of ten identical characters) or is one of the public constants listed in the script.
+- `scripts/gitleaks.sh` runs gitleaks with redaction on the tracked files and on the full git history. If gitleaks is not on `PATH`, the script downloads a pinned release and checks its SHA-256 sum first.
+
+## Configuration
+
+Nothing private lives in this repository.
+
+The Worker reads its settings from Worker variables and Worker secrets:
+
+- Variables: `HOOK_PATH`, `ADMIN_TOKEN_SHA256`, `WATCH_WALLETS`, `WATCH_TOKEN_ACCOUNTS`, `SKIP_FEE_SIGNERS`, `RELAY_PROGRAMS`, `RELAY_SOLVERS`, `LABELS`, `TRADER_MODES`, `MIN_TRADE_USD`, `DUST_USD`, `DUST_SOL_LAMPORTS`, `SOL_USD`, `FORWARD_ENABLED`, `FORWARD_UNTIL`, `RELAY_EVM_WALLETS`, `WORKER_VERSION`.
+- Secrets: `CONFIG_ENC_KEY`, `RELAY_API_KEY`, and the fallback forwarding settings `FB_ROUTINE_WEBHOOK_URL`, `FB_ROUTINE_WEBHOOK_KEY`, `FB_HELIUS_AUTH_HEADER`.
+
+The source has no built-in numbers for the filter thresholds:
+
+- If `DUST_USD` or `DUST_SOL_LAMPORTS` is unset or not a number, the webhook answers `503 config_missing` and processes nothing.
+- If `SOL_USD` is unset and no live SOL price is available, SOL-quoted rows get no USD estimate, and the per-trader minimum in `MIN_TRADE_USD` does not apply to them.
+- A trader with no entry in `MIN_TRADE_USD` has no minimum.
+
+The helper scripts read each setting from an environment variable with the same name. If the variable is unset, they fall back to a gitignored `config.local.json` next to the scripts. Set `FOMO_CONFIG` to use a file in another location. Start from the example:
+
+```sh
+cp config.example.json config.local.json
+```
+
+Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, and `ADMIN_TOKEN`. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
+
+`config.local.json`, generated `deploy-v*.js` files, and local shadow logs are gitignored. Never commit them.

@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS secure_config (k TEXT PRIMARY KEY, iv TEXT NOT NULL, ct TEXT NOT NULL, updated_ms INTEGER);
+CREATE TABLE IF NOT EXISTS dedupe (sig TEXT PRIMARY KEY, ts_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS dedupe_ts ON dedupe(ts_ms);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL, sig TEXT, event TEXT, kind TEXT, usdc_net REAL, status INTEGER, ms INTEGER, detail TEXT);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts_ms);
+CREATE INDEX IF NOT EXISTS events_sig_event ON events(sig, event);
+CREATE TABLE IF NOT EXISTS raw_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER, sig TEXT, body TEXT);
+CREATE INDEX IF NOT EXISTS raw_ts ON raw_samples(ts_ms);
+CREATE TABLE IF NOT EXISTS pending_forwards (sig TEXT PRIMARY KEY, kind TEXT, usdc_net REAL, body TEXT, created_ms INTEGER, next_ms INTEGER, attempts INTEGER);
+CREATE TABLE IF NOT EXISTS noise_counts (day TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, reason));
+ALTER TABLE raw_samples ADD COLUMN noise INTEGER;
+CREATE TABLE IF NOT EXISTS shadow_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL, time_iso_art TEXT, sig TEXT NOT NULL UNIQUE, trader TEXT, mode TEXT, side TEXT, token_mint TEXT, symbol TEXT, token_amount REAL, quote TEXT, quote_amount REAL, usd_est REAL, route TEXT, relay INTEGER NOT NULL DEFAULT 0, relay_chain TEXT, liquidity_usd REAL, impact_300_pct REAL, note TEXT);
