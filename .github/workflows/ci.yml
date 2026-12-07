@@ -16,5 +16,5 @@ jobs:
   verify:
     uses: jesuisjony/binah/.github/workflows/gate.yml@main
     with:
-      setup: none
+      setup: node python
       fetch-depth: 0
