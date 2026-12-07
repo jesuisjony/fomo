@@ -1,0 +1,9 @@
+.env
+.env.*
+secrets/
+config.json
+relay_evm_wallets.json
+*.pyc
+__pycache__/
+.venv/
+node_modules/
