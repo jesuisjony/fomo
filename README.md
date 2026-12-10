@@ -6,10 +6,12 @@ A Cloudflare Worker that receives Solana transaction webhooks for a configured w
 
 | File | Purpose |
 | --- | --- |
-| `worker.js` | The Worker: webhook intake, dedupe, filters, trade classification, liquidity and cross-chain lookups, admin endpoints. |
+| `src/` | The Worker source, one module per feature: `index.js` (entry and webhook route), `intake.js` (batch processing and dedupe), `filters.js` (settings, normalizing, skip rules), `classify.js` (trade classification), `shadow.js` (shadow rows), `prices.js`, `relay.js` and `evm.js` (price, liquidity and cross-chain lookups), `forward.js` (alert forwarding), `secure_config.js` (encrypted config), `maintenance.js` (pruning), `admin.js` (health and admin endpoints), `common.js` (shared helpers). |
+| `worker.js` | Generated. The single-file Worker that `bundle.py` builds from `src/`. Edit `src/` and run `python3 bundle.py`. The check fails when `worker.js` is out of date. |
+| `bundle.py` | Joins the `src/` modules into `worker.js` in import order. Supports only plain `import { a, b } from "./x.js"` lines, and re-exports from `src/index.js`. |
 | `schema.sql` | D1 schema. |
 | `test_v10s.mjs` | Offline tests for the Worker. Every address, trader, and amount in them is a fake fixture. |
-| `build_deploy.py` | Writes a deploy snippet for the Cloudflare API from `worker.js` and your settings. It does not deploy anything. |
+| `build_deploy.py` | Writes a deploy snippet for the Cloudflare API from the `src/` bundle and your settings. It does not deploy anything. |
 | `common.py` | Settings loader and admin HTTP client shared by the helper scripts. |
 | `check_log.py` | Shows recent Worker events through the admin API. |
 | `check_health.py` | Reports whether webhook intake is alive: the age of the last webhook event, the age of the last shadow trade, event counts for the last day, and pending forwards. Exits non-zero when the last webhook event is older than `HEALTH_MAX_WEBHOOK_AGE_MIN` minutes or the admin API is unreachable, so a scheduler can alert on it. It only reads. It needs a Worker deployed from this repository. `test_check_health.py` tests it offline. |
@@ -23,7 +25,9 @@ A Cloudflare Worker that receives Solana transaction webhooks for a configured w
 ./scripts/verify.sh
 ```
 
-This needs Node.js 22 or later and Python 3. It runs the Worker and helper tests, then the secret scan. CI runs the same script.
+This needs Node.js 22 or later and Python 3. It checks that `worker.js` matches `src/`, checks file sizes, runs the Worker and helper tests, then runs the secret scan. CI runs the same script.
+
+No source file may exceed 300 lines. `scripts/check_file_size.py` holds the budget. `test_v10s.mjs` is over it and is pinned at its current size. It may shrink but not grow, and its limit must come down when it shrinks. The generated `worker.js` is exempt.
 
 The secret scan has two parts:
 

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-import hashlib, json, os, re, sys
+import hashlib, json, os, sys
+from bundle import bundle
 from common import HERE, setting
 
 ver = sys.argv[1] if len(sys.argv) > 1 else "1"
 worker_version = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "v10s"
-with open(os.path.join(HERE, "worker.js")) as f:
-    src = f.read()
-src = re.sub(r"^export \{[^}]*\};\s*$", "", src, flags=re.M).replace("export const SHADOW_DDL", "const SHADOW_DDL")
+src = bundle(named_exports=False)
 assert "export {" not in src and "export const" not in src and src.count("export default") == 1
 
 

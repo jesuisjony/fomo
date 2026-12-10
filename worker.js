@@ -1,11 +1,6 @@
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL = "So11111111111111111111111111111111111111112";
-const DEDUPE_MS = 24 * 3600 * 1000;
-const LOG_KEEP_MS = 7 * 24 * 3600 * 1000;
-const STALE_SECS = 15 * 60;
 const ART_OFF_MS = -3 * 3600 * 1000;
-const CONFIG_NAMES = ["ROUTINE_WEBHOOK_URL", "ROUTINE_WEBHOOK_KEY", "HELIUS_AUTH_HEADER"];
-
 async function sha256hex(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -20,73 +15,20 @@ const artIso = ms => new Date(ms + ART_OFF_MS).toISOString().replace("Z", "-03:0
 const b64 = u8 => btoa(String.fromCharCode(...u8));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const round = (x, d = 6) => Math.round(x * 10 ** d) / 10 ** d;
-
-let _aes = null;
-async function aesKey(env) {
-  if (!_aes) _aes = await crypto.subtle.importKey("raw", unb64(env.CONFIG_ENC_KEY), "AES-GCM", false, ["encrypt", "decrypt"]);
-  return _aes;
-}
-async function putCfg(env, k, v) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(k) }, await aesKey(env), new TextEncoder().encode(v)));
-  await env.DB.prepare("INSERT INTO secure_config (k, iv, ct, updated_ms) VALUES (?,?,?,?) ON CONFLICT(k) DO UPDATE SET iv=excluded.iv, ct=excluded.ct, updated_ms=excluded.updated_ms")
-    .bind(k, b64(iv), b64(ct), Date.now()).run();
-}
-let _cfg = null, _cfgAt = 0;
-const CFG_CACHE_URL = "https://fomo.internal/cfg-v7";
-const cfgOk = c => !!(c && c.ROUTINE_WEBHOOK_URL && c.ROUTINE_WEBHOOK_KEY && c.HELIUS_AUTH_HEADER);
-async function cacheCfgPut(env, out) {
-  try {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("cfg-cache") }, await aesKey(env), new TextEncoder().encode(JSON.stringify(out))));
-    await caches.default.put(CFG_CACHE_URL, new Response(JSON.stringify({ iv: b64(iv), ct: b64(ct) }), { headers: { "cache-control": "max-age=2592000" } }));
-  } catch (e) { console.error("cfg cache put failed"); }
-}
-async function cacheCfgGet(env) {
-  try {
-    const r = await caches.default.match(CFG_CACHE_URL); if (!r) return null;
-    const j = await r.json();
-    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(j.iv), additionalData: new TextEncoder().encode("cfg-cache") }, await aesKey(env), unb64(j.ct));
-    return JSON.parse(new TextDecoder().decode(pt));
-  } catch (e) { console.error("cfg cache get failed"); return null; }
-}
-function secretCfg(env) {
-  const o = {}; for (const k of CONFIG_NAMES) if (env["FB_" + k]) o[k] = String(env["FB_" + k]); return o;
-}
-async function getCfg(env) {
-  if (_cfg && Date.now() - _cfgAt < 60000) return _cfg;
-  try {
-    const r = await env.DB.prepare("SELECT k, iv, ct FROM secure_config").all();
-    const out = {};
-    for (const row of r.results || []) {
-      try {
-        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: new TextEncoder().encode(row.k) }, await aesKey(env), unb64(row.ct));
-        out[row.k] = new TextDecoder().decode(pt);
-      } catch (e) { console.error("decrypt failed for", row.k); }
-    }
-    if (cfgOk(out)) {
-      const changed = !_cfg || CONFIG_NAMES.some(k => _cfg[k] !== out[k]);
-      _cfg = out; _cfgAt = Date.now();
-      if (changed) await cacheCfgPut(env, out);
-      return out;
-    }
-  } catch (e) { console.error("cfg D1 read failed, using fallback", String(e).slice(0, 200)); }
-  if (cfgOk(_cfg)) { _cfgAt = Date.now() - 30000; return _cfg; }
-  const c = await cacheCfgGet(env);
-  if (cfgOk(c)) { _cfg = c; _cfgAt = Date.now() - 30000; return c; }
-  const s2 = secretCfg(env);
-  if (cfgOk(s2)) { _cfg = s2; _cfgAt = Date.now() - 30000; return s2; }
-  return _cfg || s2 || {};
-}
-async function adminOk(request, env) {
-  const auth = request.headers.get("authorization") || "";
-  const tok = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  return !!tok && tsEqual(await sha256hex(tok), env.ADMIN_TOKEN_SHA256);
-}
 const amount = s => {
   const v = String(s ?? "").trim() === "" ? NaN : Number(s);
   return Number.isFinite(v) && v >= 0 ? v : null;
 };
+const STABLES = new Set(["USDC", "USDC.E", "USDT", "USDG", "USDBC", "DAI", "PYUSD", "USDS", "USDT0", "USD0", "USDE"]);
+const IO = { fetch: (u, o) => fetch(u, o), sleep: ms => new Promise(r => setTimeout(r, ms)) };
+const num = x => (x == null || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
+async function logEv(env, r) {
+  try {
+    await env.DB.prepare("INSERT INTO events (ts_ms, sig, event, kind, usdc_net, status, ms, detail) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(Date.now(), r.sig ?? null, r.event, r.kind ?? null, r.usdc_net ?? null, r.status ?? null, r.ms ?? null, (r.detail || "").slice(0, 500)).run();
+  } catch (e) { console.error("events insert failed", String(e)); }
+}
+
 const list = s => {
   if (!s) return [];
   try { const v = JSON.parse(s); if (Array.isArray(v)) return v.map(String); } catch (e) {}
@@ -105,7 +47,6 @@ function settings(env) {
 }
 const missingSettings = S => [["DUST_USD", S.dustUsd], ["DUST_SOL_LAMPORTS", S.dustSolLamports]].filter(([, v]) => v == null).map(([k]) => k);
 const keyOf = k => (typeof k === "string" ? k : k && k.pubkey);
-
 function normalize(tx, S, recv_ms) {
   const watched = new Set([...S.wallets, ...S.tokenAccounts]);
   const msg = tx.transaction && tx.transaction.message;
@@ -202,78 +143,129 @@ function skipReason(n, S) {
   return null;
 }
 
-const forwardEnabled = env => String(env.FORWARD_ENABLED || "false").toLowerCase() === "true";
-
-export const SHADOW_DDL = "CREATE TABLE IF NOT EXISTS shadow_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL, time_iso_art TEXT, sig TEXT NOT NULL UNIQUE, trader TEXT, mode TEXT, side TEXT, token_mint TEXT, symbol TEXT, token_amount REAL, quote TEXT, quote_amount REAL, usd_est REAL, route TEXT, relay INTEGER NOT NULL DEFAULT 0, relay_chain TEXT, liquidity_usd REAL, impact_300_pct REAL, note TEXT);";
-const SHADOW_COLS = ["ts_ms", "time_iso_art", "sig", "trader", "mode", "side", "token_mint", "symbol", "token_amount", "quote", "quote_amount",
-  "usd_est", "route", "relay", "relay_chain", "liquidity_usd", "impact_300_pct", "note"];
-const SHADOW_INSERT = `INSERT INTO shadow_trades (${SHADOW_COLS.join(", ")}) VALUES (${SHADOW_COLS.map(() => "?").join(",")}) ON CONFLICT(sig) DO NOTHING`;
-const RELAY_V3_URL = "https://api.relay.link/requests/v3?term=";
-const RELAY_REQUESTS_URL = "https://api.relay.link/requests/v2?hash=";
-const RELAY_V2_SUNSET_MS = Date.parse("2026-11-24T00:00:00Z");
-const RELAY_CHAIN_SOLANA = "792703809";
-const STABLES = new Set(["USDC", "USDC.E", "USDT", "USDG", "USDBC", "DAI", "PYUSD", "USDS", "USDT0", "USD0", "USDE"]);
-const IO = { fetch: (u, o) => fetch(u, o), sleep: ms => new Promise(r => setTimeout(r, ms)) };
-const num = x => (x == null || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
-const traderOf = (S, a) => (S.labels[a] || a).replace(/_(wallet|usdc_ata)$/, "");
-
-function traderFlows(tx, S) {
-  const flows = S.wallets.map(w => ({ trader: traderOf(S, w), wallet: w, usdc: 0, lamports: 0, tokens: {} }));
-  const byWallet = new Map(flows.map(f => [f.wallet, f]));
-  const byAta = new Map();
-  for (const a of S.tokenAccounts) { const f = flows.find(f => f.trader === traderOf(S, a)); if (f) byAta.set(a, f); }
-  const add = (f, mint, amt) => {
-    if (mint === USDC) f.usdc += amt;
-    else if (mint === WSOL) f.lamports += amt * 1e9;
-    else f.tokens[mint] = (f.tokens[mint] || 0) + amt;
-  };
-  const owner = (user, tokenAcct, mint) => byWallet.get(user) || (mint === USDC ? byAta.get(tokenAcct) : undefined);
-  let tokenChanges = false;
-  for (const a of tx.accountData || []) {
-    const fw = byWallet.get(a.account); if (fw) fw.lamports += a.nativeBalanceChange || 0;
-    for (const c of a.tokenBalanceChanges || []) {
-      tokenChanges = true;
-      const ra = c.rawTokenAmount || {};
-      const f = owner(c.userAccount, c.tokenAccount, c.mint);
-      if (f) add(f, c.mint, Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 6));
+const CONFIG_NAMES = ["ROUTINE_WEBHOOK_URL", "ROUTINE_WEBHOOK_KEY", "HELIUS_AUTH_HEADER"];
+let _aes = null;
+async function aesKey(env) {
+  if (!_aes) _aes = await crypto.subtle.importKey("raw", unb64(env.CONFIG_ENC_KEY), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return _aes;
+}
+async function putCfg(env, k, v) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(k) }, await aesKey(env), new TextEncoder().encode(v)));
+  await env.DB.prepare("INSERT INTO secure_config (k, iv, ct, updated_ms) VALUES (?,?,?,?) ON CONFLICT(k) DO UPDATE SET iv=excluded.iv, ct=excluded.ct, updated_ms=excluded.updated_ms")
+    .bind(k, b64(iv), b64(ct), Date.now()).run();
+}
+let _cfg = null, _cfgAt = 0;
+const resetCfg = () => { _cfg = null; };
+const CFG_CACHE_URL = "https://fomo.internal/cfg-v7";
+const cfgOk = c => !!(c && c.ROUTINE_WEBHOOK_URL && c.ROUTINE_WEBHOOK_KEY && c.HELIUS_AUTH_HEADER);
+async function cacheCfgPut(env, out) {
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("cfg-cache") }, await aesKey(env), new TextEncoder().encode(JSON.stringify(out))));
+    await caches.default.put(CFG_CACHE_URL, new Response(JSON.stringify({ iv: b64(iv), ct: b64(ct) }), { headers: { "cache-control": "max-age=2592000" } }));
+  } catch (e) { console.error("cfg cache put failed"); }
+}
+async function cacheCfgGet(env) {
+  try {
+    const r = await caches.default.match(CFG_CACHE_URL); if (!r) return null;
+    const j = await r.json();
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(j.iv), additionalData: new TextEncoder().encode("cfg-cache") }, await aesKey(env), unb64(j.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { console.error("cfg cache get failed"); return null; }
+}
+function secretCfg(env) {
+  const o = {}; for (const k of CONFIG_NAMES) if (env["FB_" + k]) o[k] = String(env["FB_" + k]); return o;
+}
+async function getCfg(env) {
+  if (_cfg && Date.now() - _cfgAt < 60000) return _cfg;
+  try {
+    const r = await env.DB.prepare("SELECT k, iv, ct FROM secure_config").all();
+    const out = {};
+    for (const row of r.results || []) {
+      try {
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: new TextEncoder().encode(row.k) }, await aesKey(env), unb64(row.ct));
+        out[row.k] = new TextDecoder().decode(pt);
+      } catch (e) { console.error("decrypt failed for", row.k); }
     }
-  }
-  if (!tokenChanges) for (const t of tx.tokenTransfers || []) {
-    const amt = Number(t.tokenAmount || 0);
-    const to = owner(t.toUserAccount, t.toTokenAccount, t.mint), from = owner(t.fromUserAccount, t.fromTokenAccount, t.mint);
-    if (to) add(to, t.mint, amt);
-    if (from) add(from, t.mint, -amt);
-  }
-  return flows;
+    if (cfgOk(out)) {
+      const changed = !_cfg || CONFIG_NAMES.some(k => _cfg[k] !== out[k]);
+      _cfg = out; _cfgAt = Date.now();
+      if (changed) await cacheCfgPut(env, out);
+      return out;
+    }
+  } catch (e) { console.error("cfg D1 read failed, using fallback", String(e).slice(0, 200)); }
+  if (cfgOk(_cfg)) { _cfgAt = Date.now() - 30000; return _cfg; }
+  const c = await cacheCfgGet(env);
+  if (cfgOk(c)) { _cfg = c; _cfgAt = Date.now() - 30000; return c; }
+  const s2 = secretCfg(env);
+  if (cfgOk(s2)) { _cfg = s2; _cfgAt = Date.now() - 30000; return s2; }
+  return _cfg || s2 || {};
 }
 
-function classifyShadow(tx, n, S, recv_ms = Date.now()) {
-  const flows = traderFlows(tx, S);
-  const isRelay = n.kind === "buy_via_relay" || n.kind === "sell_via_relay";
-  const f = flows.find(f => Object.values(f.tokens).some(d => d !== 0)) || (isRelay ? flows.find(f => Math.abs(f.usdc) >= S.dustUsd) : undefined);
-  if (!f) return null;
-  const ts_ms = n.timestamp ? n.timestamp * 1000 : recv_ms;
-  const usdcLeg = Math.abs(f.usdc) >= S.dustUsd;
-  const base = { ts_ms, time_iso_art: artIso(ts_ms), sig: n.signature, trader: f.trader, mode: S.modes[f.trader] || null,
-    token_mint: null, symbol: null, token_amount: null, route: n.source || n.type || "unknown", relay: isRelay ? 1 : 0,
-    relay_chain: null, liquidity_usd: null, impact_300_pct: null, note: null };
-  const toks = Object.entries(f.tokens).filter(([, d]) => d !== 0);
-  if (!toks.length) {
-    const qa = round(Math.abs(f.usdc));
-    return { ...base, side: n.kind === "buy_via_relay" ? "BUY" : "SELL", quote: "USDC", quote_amount: qa, usd_est: round(qa, 2), route: "relay" };
+const STALE_SECS = 15 * 60;
+const forwardEnabled = env => String(env.FORWARD_ENABLED || "false").toLowerCase() === "true";
+async function forwardOne(env, cfg, n, recv_ms, batch) {
+  const S = settings(env);
+  const alert = { ...n, trader: (n.traders && n.traders.length ? n.traders.join("+") : "unknown"), batch_size: batch, received_at_iso_ART: artIso(recv_ms),
+    forwarded_at_iso_ART: artIso(Date.now()), stale: n.age_sec != null && n.age_sec > STALE_SECS,
+    forwarded_by: "cloudflare-worker:fomo", mode: "research/alerts only - never trade",
+    trader_mode: (n.traders || []).map(t => (S.modes || {})[t] || "unknown").join("+") };
+  if (n.test) alert.note = "SYNTHETIC TEST from the fomo Worker. Not a real trade. Do not trade; just confirm receipt.";
+  const body = JSON.stringify(alert);
+  const ok = await postAlert(env, cfg, n.signature, n.kind, n.usdc.net, body, [[1, 0], [2, 2000], [3, 6000]], "");
+  if (!ok.ok && ok.retryable && !n.test) {
+    try {
+      await env.DB.prepare("INSERT INTO pending_forwards (sig, kind, usdc_net, body, created_ms, next_ms, attempts) VALUES (?,?,?,?,?,?,0) ON CONFLICT(sig) DO NOTHING")
+        .bind(n.signature, n.kind, n.usdc.net, body, Date.now(), Date.now() + 60000).run();
+      await logEv(env, { sig: n.signature, event: "forward_queued", kind: n.kind, usdc_net: n.usdc.net });
+    } catch (e) { console.error("queue insert failed", String(e)); }
   }
-  const biggest = arr => arr.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
-  const out = biggest(toks.filter(([, d]) => d < 0)), inn = biggest(toks.filter(([, d]) => d > 0));
-  const quoteIn = f.usdc >= S.dustUsd || f.lamports >= S.dustSolLamports;
-  const quoteOut = f.usdc <= -S.dustUsd || f.lamports <= -S.dustSolLamports;
-  let side, leg, note = null;
-  if (out && (quoteIn || inn)) { side = "SELL"; leg = out; if (!quoteIn) note = "token-to-token"; }
-  else if (inn && quoteOut) { side = "BUY"; leg = inn; }
-  else return null;
-  const quote = usdcLeg ? "USDC" : "SOL";
-  const quote_amount = round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
-  return { ...base, side, token_mint: leg[0], token_amount: round(Math.abs(leg[1])), quote, quote_amount,
-    usd_est: quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2), relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
+  return ok.ok;
+}
+const isRetryable = (status, resp) => status == null || status === 429 || status >= 500 || (status === 400 && /circuit breaker/i.test(resp || ""));
+async function postAlert(env, cfg, sig, kind, usdc_net, body, plan, tag) {
+  let key = String(cfg.ROUTINE_WEBHOOK_KEY).trim();
+  if (/^authorization:/i.test(key)) key = key.split(":").slice(1).join(":").trim();
+  if (/^bearer /i.test(key)) key = key.slice(7).trim();
+  const headers = { "Content-Type": "application/json", "User-Agent": "fomo/1.0 (cf-worker)", "Authorization": `Bearer ${key}` };
+  let last = { ok: false, retryable: false };
+  for (const [attempt, backoff] of plan) {
+    if (backoff) await new Promise(r => setTimeout(r, backoff));
+    const t0 = Date.now(); let status = null, resp = "";
+    try {
+      const r = await fetch(cfg.ROUTINE_WEBHOOK_URL.trim(), { method: "POST", headers, body });
+      status = r.status; resp = (await r.text()).slice(0, 300);
+    } catch (e) { resp = String(e).slice(0, 300); }
+    const ok = status >= 200 && status < 300;
+    await logEv(env, { sig, event: ok ? (tag ? "forwarded_retry" : "forwarded") : `forward_failed_${tag}${attempt}`, kind, usdc_net, status, ms: Date.now() - t0, detail: ok ? tag : resp });
+    last = { ok, retryable: !ok && isRetryable(status, resp) };
+    if (ok || !last.retryable) return last;
+  }
+  return last;
+}
+const RETRY_WINDOW_MS = 60 * 60 * 1000;
+async function retryPending(env) {
+  if (!forwardEnabled(env)) return;
+  const cfg = await getCfg(env);
+  if (!cfg.ROUTINE_WEBHOOK_URL || !cfg.ROUTINE_WEBHOOK_KEY) return;
+  const now = Date.now();
+  let rows = [];
+  try { rows = (await env.DB.prepare("SELECT * FROM pending_forwards WHERE next_ms <= ? ORDER BY created_ms LIMIT 20").bind(now).all()).results || []; }
+  catch (e) { console.error("pending read failed, skipping retry", String(e).slice(0, 200)); return; }
+  for (const row of rows) {
+    if (now - row.created_ms > RETRY_WINDOW_MS) {
+      await logEv(env, { sig: row.sig, event: "forward_gave_up", kind: row.kind, usdc_net: row.usdc_net, detail: `attempts=${row.attempts}` });
+      try { await env.DB.prepare("DELETE FROM pending_forwards WHERE sig = ?").bind(row.sig).run(); } catch (e) {} continue;
+    }
+    let body = row.body;
+    try { const a = JSON.parse(body); a.forwarded_at_iso_ART = artIso(Date.now()); a.delayed_retry = true; body = JSON.stringify(a); } catch (e) {}
+    const r = await postAlert(env, cfg, row.sig, row.kind, row.usdc_net, body, [[1, 0]], "r");
+    try {
+      if (r.ok || !r.retryable) await env.DB.prepare("DELETE FROM pending_forwards WHERE sig = ?").bind(row.sig).run();
+      else await env.DB.prepare("UPDATE pending_forwards SET attempts = attempts + 1, next_ms = ? WHERE sig = ?").bind(Date.now() + Math.min(60000 * 2 ** row.attempts, 600000), row.sig).run();
+    } catch (e) { console.error("pending update failed", String(e).slice(0, 200)); }
+  }
 }
 
 async function fetchJson(io, url, ms, headers = {}) {
@@ -348,17 +340,114 @@ async function dexGtLookup(mint, reqs, io) {
   const pool = js.flatMap((j, i) => (j == null ? [] : reqs[i][1](j))).reduce((b, p) => (!b || p.liq > b.liq ? p : b), null);
   return { tag: pool ? pool.src : "none", pool };
 }
-const relayLeg = c => c && c.currency ? { token: { address: c.currency.address, symbol: c.currency.symbol, chainId: c.currency.chainId },
-  amountFormatted: c.amountFormatted, amountUsd: c.amountUsd } : null;
-function v3Leg(j, side) {
-  const route = j && Array.isArray(j.requests) && j.requests[0] && j.requests[0].data && j.requests[0].data.route;
-  for (const r of route ? [route.actual, route.quoted] : []) {
-    const c = r && (side === "BUY" ? (r.destination && r.destination.outputCurrency) || (r.origin && r.origin.outputCurrency) : r.origin && r.origin.inputCurrency);
-    const leg = relayLeg(c);
-    if (leg) return leg;
+
+async function adminOk(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  const tok = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  return !!tok && tsEqual(await sha256hex(tok), env.ADMIN_TOKEN_SHA256);
+}
+async function adminRoute(request, env, url) {
+  if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, name: "fomo", version: env.WORKER_VERSION || "v10s",
+    forward_enabled: forwardEnabled(env), now_iso_ART: artIso(Date.now()),
+    sol_usd: _sol ? _sol.usd : null, sol_src: _sol ? _sol.src : null, sol_age_s: _sol ? Math.round((Date.now() - _sol.at) / 1000) : null });
+  if (url.pathname === "/shadow" && request.method === "GET") {
+    if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
+    const after = Math.max(0, parseInt(url.searchParams.get("after") || "0", 10) || 0);
+    const l = parseInt(url.searchParams.get("limit") || "500", 10);
+    const limit = Number.isFinite(l) ? Math.min(Math.max(l, 1), 500) : 500;
+    const rows = (await env.DB.prepare("SELECT * FROM shadow_trades WHERE id > ? ORDER BY id LIMIT ?").bind(after, limit).all()).results || [];
+    return json({ rows, next_after: rows.length ? rows[rows.length - 1].id : after });
+  }
+  if (url.pathname === "/log" && request.method === "GET") {
+    if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
+    const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10) || 50, 500);
+    const r = await env.DB.prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?").bind(limit).all();
+    const c = await env.DB.prepare("SELECT event, COUNT(*) n FROM events WHERE ts_ms > ? GROUP BY event").bind(Date.now() - 24 * 3600 * 1000).all();
+    let noise = [];
+    try { noise = (await env.DB.prepare("SELECT day, reason, n FROM noise_counts WHERE day >= ? ORDER BY day DESC, reason").bind(artIso(Date.now() - 2 * 24 * 3600 * 1000).slice(0, 10)).all()).results; } catch (e) {}
+    const intake = await env.DB.prepare("SELECT (SELECT ts_ms FROM events WHERE event NOT IN ('auth_reject', 'forward_gave_up') ORDER BY id DESC LIMIT 1) last_event_ms, (SELECT ts_ms FROM shadow_trades ORDER BY id DESC LIMIT 1) last_shadow_ms, (SELECT ts_ms FROM raw_samples ORDER BY id DESC LIMIT 1) last_raw_ms, (SELECT COUNT(*) FROM pending_forwards) pending_forwards").first();
+    return json({ now_ms: Date.now(), counts: c.results, noise_counts: noise, intake, rows: r.results });
+  }
+  if (url.pathname === "/raw" && request.method === "GET") {
+    if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
+    const limit = Math.min(parseInt(url.searchParams.get("limit") || "5", 10) || 5, 50);
+    const r = await env.DB.prepare("SELECT * FROM raw_samples ORDER BY id DESC LIMIT ?").bind(limit).all();
+    return json({ rows: r.results });
+  }
+  if (url.pathname === "/admin/config" && request.method === "POST") {
+    if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
+    let b; try { b = await request.json(); } catch (e) { return json({ error: "bad json" }, 400); }
+    const stored = [];
+    for (const k of CONFIG_NAMES) if (typeof b[k] === "string" && b[k].trim()) { await putCfg(env, k, b[k].trim()); stored.push(k); }
+    resetCfg();
+    const have = (await env.DB.prepare("SELECT k, updated_ms FROM secure_config").all()).results;
+    return json({ stored, have });
   }
   return null;
 }
+
+const RELAY_CHAIN_SOLANA = "792703809";
+const traderOf = (S, a) => (S.labels[a] || a).replace(/_(wallet|usdc_ata)$/, "");
+
+function traderFlows(tx, S) {
+  const flows = S.wallets.map(w => ({ trader: traderOf(S, w), wallet: w, usdc: 0, lamports: 0, tokens: {} }));
+  const byWallet = new Map(flows.map(f => [f.wallet, f]));
+  const byAta = new Map();
+  for (const a of S.tokenAccounts) { const f = flows.find(f => f.trader === traderOf(S, a)); if (f) byAta.set(a, f); }
+  const add = (f, mint, amt) => {
+    if (mint === USDC) f.usdc += amt;
+    else if (mint === WSOL) f.lamports += amt * 1e9;
+    else f.tokens[mint] = (f.tokens[mint] || 0) + amt;
+  };
+  const owner = (user, tokenAcct, mint) => byWallet.get(user) || (mint === USDC ? byAta.get(tokenAcct) : undefined);
+  let tokenChanges = false;
+  for (const a of tx.accountData || []) {
+    const fw = byWallet.get(a.account); if (fw) fw.lamports += a.nativeBalanceChange || 0;
+    for (const c of a.tokenBalanceChanges || []) {
+      tokenChanges = true;
+      const ra = c.rawTokenAmount || {};
+      const f = owner(c.userAccount, c.tokenAccount, c.mint);
+      if (f) add(f, c.mint, Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 6));
+    }
+  }
+  if (!tokenChanges) for (const t of tx.tokenTransfers || []) {
+    const amt = Number(t.tokenAmount || 0);
+    const to = owner(t.toUserAccount, t.toTokenAccount, t.mint), from = owner(t.fromUserAccount, t.fromTokenAccount, t.mint);
+    if (to) add(to, t.mint, amt);
+    if (from) add(from, t.mint, -amt);
+  }
+  return flows;
+}
+
+function classifyShadow(tx, n, S, recv_ms = Date.now()) {
+  const flows = traderFlows(tx, S);
+  const isRelay = n.kind === "buy_via_relay" || n.kind === "sell_via_relay";
+  const f = flows.find(f => Object.values(f.tokens).some(d => d !== 0)) || (isRelay ? flows.find(f => Math.abs(f.usdc) >= S.dustUsd) : undefined);
+  if (!f) return null;
+  const ts_ms = n.timestamp ? n.timestamp * 1000 : recv_ms;
+  const usdcLeg = Math.abs(f.usdc) >= S.dustUsd;
+  const base = { ts_ms, time_iso_art: artIso(ts_ms), sig: n.signature, trader: f.trader, mode: S.modes[f.trader] || null,
+    token_mint: null, symbol: null, token_amount: null, route: n.source || n.type || "unknown", relay: isRelay ? 1 : 0,
+    relay_chain: null, liquidity_usd: null, impact_300_pct: null, note: null };
+  const toks = Object.entries(f.tokens).filter(([, d]) => d !== 0);
+  if (!toks.length) {
+    const qa = round(Math.abs(f.usdc));
+    return { ...base, side: n.kind === "buy_via_relay" ? "BUY" : "SELL", quote: "USDC", quote_amount: qa, usd_est: round(qa, 2), route: "relay" };
+  }
+  const biggest = arr => arr.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+  const out = biggest(toks.filter(([, d]) => d < 0)), inn = biggest(toks.filter(([, d]) => d > 0));
+  const quoteIn = f.usdc >= S.dustUsd || f.lamports >= S.dustSolLamports;
+  const quoteOut = f.usdc <= -S.dustUsd || f.lamports <= -S.dustSolLamports;
+  let side, leg, note = null;
+  if (out && (quoteIn || inn)) { side = "SELL"; leg = out; if (!quoteIn) note = "token-to-token"; }
+  else if (inn && quoteOut) { side = "BUY"; leg = inn; }
+  else return null;
+  const quote = usdcLeg ? "USDC" : "SOL";
+  const quote_amount = round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
+  return { ...base, side, token_mint: leg[0], token_amount: round(Math.abs(leg[1])), quote, quote_amount,
+    usd_est: quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2), relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
+}
+
 const EVM_CHAINS = {
   1: { name: "ethereum", rpcs: ["https://1.rpc.thirdweb.com"], maxRange: 1000, bt: 12 },
   56: { name: "bsc", rpcs: ["https://56.rpc.thirdweb.com"], maxRange: 1000, bt: 0.75 },
@@ -529,6 +618,21 @@ async function evmLookup(sig, side, trader, solTs, env = {}, io = IO) {
     return { leg: null, reason: "evm_rpcfail" };
   }
 }
+
+const RELAY_V3_URL = "https://api.relay.link/requests/v3?term=";
+const RELAY_REQUESTS_URL = "https://api.relay.link/requests/v2?hash=";
+const RELAY_V2_SUNSET_MS = Date.parse("2026-11-24T00:00:00Z");
+const relayLeg = c => c && c.currency ? { token: { address: c.currency.address, symbol: c.currency.symbol, chainId: c.currency.chainId },
+  amountFormatted: c.amountFormatted, amountUsd: c.amountUsd } : null;
+function v3Leg(j, side) {
+  const route = j && Array.isArray(j.requests) && j.requests[0] && j.requests[0].data && j.requests[0].data.route;
+  for (const r of route ? [route.actual, route.quoted] : []) {
+    const c = r && (side === "BUY" ? (r.destination && r.destination.outputCurrency) || (r.origin && r.origin.outputCurrency) : r.origin && r.origin.inputCurrency);
+    const leg = relayLeg(c);
+    if (leg) return leg;
+  }
+  return null;
+}
 async function relayLookup(row, env = {}, io = IO) {
   const { sig, side } = row;
   let v3 = "nokey";
@@ -553,6 +657,11 @@ async function relayLookup(row, env = {}, io = IO) {
   const ev = await evmLookup(sig, side, row.trader, row.ts_ms / 1000, env, io);
   return ev.leg ? { ...ev, v3 } : { leg: null, reason: reason + ";" + ev.reason, v3 };
 }
+
+const SHADOW_DDL = "CREATE TABLE IF NOT EXISTS shadow_trades (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL, time_iso_art TEXT, sig TEXT NOT NULL UNIQUE, trader TEXT, mode TEXT, side TEXT, token_mint TEXT, symbol TEXT, token_amount REAL, quote TEXT, quote_amount REAL, usd_est REAL, route TEXT, relay INTEGER NOT NULL DEFAULT 0, relay_chain TEXT, liquidity_usd REAL, impact_300_pct REAL, note TEXT);";
+const SHADOW_COLS = ["ts_ms", "time_iso_art", "sig", "trader", "mode", "side", "token_mint", "symbol", "token_amount", "quote", "quote_amount",
+  "usd_est", "route", "relay", "relay_chain", "liquidity_usd", "impact_300_pct", "note"];
+const SHADOW_INSERT = `INSERT INTO shadow_trades (${SHADOW_COLS.join(", ")}) VALUES (${SHADOW_COLS.map(() => "?").join(",")}) ON CONFLICT(sig) DO NOTHING`;
 async function shadowRow(tx, n, S, recv_ms, io = IO, env = {}) {
   const row = classifyShadow(tx, n, S, recv_ms);
   if (!row) return null;
@@ -595,6 +704,7 @@ async function writeShadow(env, tx, n, S, recv_ms, io) {
   } catch (e) { console.error("shadow insert failed", String(e).slice(0, 200)); }
 }
 
+const DEDUPE_MS = 24 * 3600 * 1000;
 const EMERGENCY_BRAKE = true;
 const BRAKE_UNTIL_MS = Date.parse("2026-11-05T00:00:00Z");
 const braked = () => EMERGENCY_BRAKE;
@@ -602,12 +712,6 @@ const _brakeCounts = new Map(); let _brakeLogAt = 0;
 function brakeCount(k, n = 1) {
   _brakeCounts.set(k, (_brakeCounts.get(k) || 0) + n);
   if (Date.now() - _brakeLogAt >= 60000) { _brakeLogAt = Date.now(); console.log("brake_counts " + JSON.stringify(Object.fromEntries(_brakeCounts))); _brakeCounts.clear(); }
-}
-async function logEv(env, r) {
-  try {
-    await env.DB.prepare("INSERT INTO events (ts_ms, sig, event, kind, usdc_net, status, ms, detail) VALUES (?,?,?,?,?,?,?,?)")
-      .bind(Date.now(), r.sig ?? null, r.event, r.kind ?? null, r.usdc_net ?? null, r.status ?? null, r.ms ?? null, (r.detail || "").slice(0, 500)).run();
-  } catch (e) { console.error("events insert failed", String(e)); }
 }
 const _seen = new Map();
 function memClaim(sig, now) {
@@ -625,97 +729,7 @@ async function claim(env, sig, now) {
     return !!r;
   } catch (e) { console.error("dedupe D1 failed, memory fallback", String(e).slice(0, 200)); return mem; }
 }
-
-async function forwardOne(env, cfg, n, recv_ms, batch) {
-  const S = settings(env);
-  const alert = { ...n, trader: (n.traders && n.traders.length ? n.traders.join("+") : "unknown"), batch_size: batch, received_at_iso_ART: artIso(recv_ms),
-    forwarded_at_iso_ART: artIso(Date.now()), stale: n.age_sec != null && n.age_sec > STALE_SECS,
-    forwarded_by: "cloudflare-worker:fomo", mode: "research/alerts only - never trade",
-    trader_mode: (n.traders || []).map(t => (S.modes || {})[t] || "unknown").join("+") };
-  if (n.test) alert.note = "SYNTHETIC TEST from the fomo Worker. Not a real trade. Do not trade; just confirm receipt.";
-  const body = JSON.stringify(alert);
-  const ok = await postAlert(env, cfg, n.signature, n.kind, n.usdc.net, body, [[1, 0], [2, 2000], [3, 6000]], "");
-  if (!ok.ok && ok.retryable && !n.test) {
-    try {
-      await env.DB.prepare("INSERT INTO pending_forwards (sig, kind, usdc_net, body, created_ms, next_ms, attempts) VALUES (?,?,?,?,?,?,0) ON CONFLICT(sig) DO NOTHING")
-        .bind(n.signature, n.kind, n.usdc.net, body, Date.now(), Date.now() + 60000).run();
-      await logEv(env, { sig: n.signature, event: "forward_queued", kind: n.kind, usdc_net: n.usdc.net });
-    } catch (e) { console.error("queue insert failed", String(e)); }
-  }
-  return ok.ok;
-}
-const isRetryable = (status, resp) => status == null || status === 429 || status >= 500 || (status === 400 && /circuit breaker/i.test(resp || ""));
-async function postAlert(env, cfg, sig, kind, usdc_net, body, plan, tag) {
-  let key = String(cfg.ROUTINE_WEBHOOK_KEY).trim();
-  if (/^authorization:/i.test(key)) key = key.split(":").slice(1).join(":").trim();
-  if (/^bearer /i.test(key)) key = key.slice(7).trim();
-  const headers = { "Content-Type": "application/json", "User-Agent": "fomo/1.0 (cf-worker)", "Authorization": `Bearer ${key}` };
-  let last = { ok: false, retryable: false };
-  for (const [attempt, backoff] of plan) {
-    if (backoff) await new Promise(r => setTimeout(r, backoff));
-    const t0 = Date.now(); let status = null, resp = "";
-    try {
-      const r = await fetch(cfg.ROUTINE_WEBHOOK_URL.trim(), { method: "POST", headers, body });
-      status = r.status; resp = (await r.text()).slice(0, 300);
-    } catch (e) { resp = String(e).slice(0, 300); }
-    const ok = status >= 200 && status < 300;
-    await logEv(env, { sig, event: ok ? (tag ? "forwarded_retry" : "forwarded") : `forward_failed_${tag}${attempt}`, kind, usdc_net, status, ms: Date.now() - t0, detail: ok ? tag : resp });
-    last = { ok, retryable: !ok && isRetryable(status, resp) };
-    if (ok || !last.retryable) return last;
-  }
-  return last;
-}
-const RETRY_WINDOW_MS = 60 * 60 * 1000;
-async function retryPending(env) {
-  if (!forwardEnabled(env)) return;
-  const cfg = await getCfg(env);
-  if (!cfg.ROUTINE_WEBHOOK_URL || !cfg.ROUTINE_WEBHOOK_KEY) return;
-  const now = Date.now();
-  let rows = [];
-  try { rows = (await env.DB.prepare("SELECT * FROM pending_forwards WHERE next_ms <= ? ORDER BY created_ms LIMIT 20").bind(now).all()).results || []; }
-  catch (e) { console.error("pending read failed, skipping retry", String(e).slice(0, 200)); return; }
-  for (const row of rows) {
-    if (now - row.created_ms > RETRY_WINDOW_MS) {
-      await logEv(env, { sig: row.sig, event: "forward_gave_up", kind: row.kind, usdc_net: row.usdc_net, detail: `attempts=${row.attempts}` });
-      try { await env.DB.prepare("DELETE FROM pending_forwards WHERE sig = ?").bind(row.sig).run(); } catch (e) {} continue;
-    }
-    let body = row.body;
-    try { const a = JSON.parse(body); a.forwarded_at_iso_ART = artIso(Date.now()); a.delayed_retry = true; body = JSON.stringify(a); } catch (e) {}
-    const r = await postAlert(env, cfg, row.sig, row.kind, row.usdc_net, body, [[1, 0]], "r");
-    try {
-      if (r.ok || !r.retryable) await env.DB.prepare("DELETE FROM pending_forwards WHERE sig = ?").bind(row.sig).run();
-      else await env.DB.prepare("UPDATE pending_forwards SET attempts = attempts + 1, next_ms = ? WHERE sig = ?").bind(Date.now() + Math.min(60000 * 2 ** row.attempts, 600000), row.sig).run();
-    } catch (e) { console.error("pending update failed", String(e).slice(0, 200)); }
-  }
-}
-
-
-const PRUNE_ENABLED = false;
-async function prune(env) {
-  if (!PRUNE_ENABLED) return;
-  const now = Date.now();
-  try {
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM dedupe WHERE ts_ms < ?").bind(now - DEDUPE_MS),
-      env.DB.prepare("DELETE FROM events WHERE ts_ms < ?").bind(now - LOG_KEEP_MS),
-      env.DB.prepare("DELETE FROM noise_counts WHERE day < ?").bind(artIso(now - 90 * 24 * 3600 * 1000).slice(0, 10)),
-    ]);
-  } catch (e) { console.error("prune failed", String(e)); }
-}
-const RAW_NOISE_KEEP_MS = 3 * 24 * 3600 * 1000;
-const RAW_PRUNE_LIMIT = 100;
 const RAW_BODY_CAP = 4096;
-async function pruneRaw(env, t) {
-  if (!PRUNE_ENABLED) return;
-  const d = new Date(t); const h = d.getUTCHours(), m = d.getUTCMinutes();
-  if (!(h < 2 || (h === 2 && m < 30))) return;
-  const now = Date.now();
-  try {
-    const a = await env.DB.prepare("DELETE FROM raw_samples WHERE id IN (SELECT id FROM raw_samples WHERE ts_ms < ? AND (noise IS NULL OR noise = 1) ORDER BY ts_ms LIMIT ?)").bind(now - RAW_NOISE_KEEP_MS, RAW_PRUNE_LIMIT).run();
-    const left = RAW_PRUNE_LIMIT - ((a.meta && a.meta.changes) || 0);
-    if (left > 0) await env.DB.prepare("DELETE FROM raw_samples WHERE id IN (SELECT id FROM raw_samples WHERE ts_ms < ? ORDER BY ts_ms LIMIT ?)").bind(now - LOG_KEEP_MS, left).run();
-  } catch (e) { console.error("raw prune failed", String(e).slice(0, 200)); }
-}
 function rawBody(tx, n) {
   const key = { v: 9, sig: n.signature, ts: n.timestamp, type: n.type, source: n.source, fee_payer: n.fee_payer, signers: n.signers,
     kind: n.kind, usdc_net: n.usdc && n.usdc.net, sol_change: n.sol_change, traders: n.traders, tx_error: n.tx_error,
@@ -773,6 +787,33 @@ async function processBatchInner(env, body, recv_ms, counts, io) {
   }
 }
 
+const LOG_KEEP_MS = 7 * 24 * 3600 * 1000;
+const PRUNE_ENABLED = false;
+async function prune(env) {
+  if (!PRUNE_ENABLED) return;
+  const now = Date.now();
+  try {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM dedupe WHERE ts_ms < ?").bind(now - DEDUPE_MS),
+      env.DB.prepare("DELETE FROM events WHERE ts_ms < ?").bind(now - LOG_KEEP_MS),
+      env.DB.prepare("DELETE FROM noise_counts WHERE day < ?").bind(artIso(now - 90 * 24 * 3600 * 1000).slice(0, 10)),
+    ]);
+  } catch (e) { console.error("prune failed", String(e)); }
+}
+const RAW_NOISE_KEEP_MS = 3 * 24 * 3600 * 1000;
+const RAW_PRUNE_LIMIT = 100;
+async function pruneRaw(env, t) {
+  if (!PRUNE_ENABLED) return;
+  const d = new Date(t); const h = d.getUTCHours(), m = d.getUTCMinutes();
+  if (!(h < 2 || (h === 2 && m < 30))) return;
+  const now = Date.now();
+  try {
+    const a = await env.DB.prepare("DELETE FROM raw_samples WHERE id IN (SELECT id FROM raw_samples WHERE ts_ms < ? AND (noise IS NULL OR noise = 1) ORDER BY ts_ms LIMIT ?)").bind(now - RAW_NOISE_KEEP_MS, RAW_PRUNE_LIMIT).run();
+    const left = RAW_PRUNE_LIMIT - ((a.meta && a.meta.changes) || 0);
+    if (left > 0) await env.DB.prepare("DELETE FROM raw_samples WHERE id IN (SELECT id FROM raw_samples WHERE ts_ms < ? ORDER BY ts_ms LIMIT ?)").bind(now - LOG_KEEP_MS, left).run();
+  } catch (e) { console.error("raw prune failed", String(e).slice(0, 200)); }
+}
+
 export default {
   async scheduled(event, env, ctx) {
     if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 15 === 0) ctx.waitUntil(prune(env));
@@ -800,43 +841,8 @@ export default {
       ctx.waitUntil(processBatch(env, body, recv_ms).catch(e => console.error("process error", String(e))));
       return json({ ok: true });
     }
-    if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, name: "fomo", version: env.WORKER_VERSION || "v10s",
-      forward_enabled: forwardEnabled(env), now_iso_ART: artIso(Date.now()),
-      sol_usd: _sol ? _sol.usd : null, sol_src: _sol ? _sol.src : null, sol_age_s: _sol ? Math.round((Date.now() - _sol.at) / 1000) : null });
-    if (url.pathname === "/shadow" && request.method === "GET") {
-      if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
-      const after = Math.max(0, parseInt(url.searchParams.get("after") || "0", 10) || 0);
-      const l = parseInt(url.searchParams.get("limit") || "500", 10);
-      const limit = Number.isFinite(l) ? Math.min(Math.max(l, 1), 500) : 500;
-      const rows = (await env.DB.prepare("SELECT * FROM shadow_trades WHERE id > ? ORDER BY id LIMIT ?").bind(after, limit).all()).results || [];
-      return json({ rows, next_after: rows.length ? rows[rows.length - 1].id : after });
-    }
-    if (url.pathname === "/log" && request.method === "GET") {
-      if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
-      const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10) || 50, 500);
-      const r = await env.DB.prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?").bind(limit).all();
-      const c = await env.DB.prepare("SELECT event, COUNT(*) n FROM events WHERE ts_ms > ? GROUP BY event").bind(Date.now() - 24 * 3600 * 1000).all();
-      let noise = [];
-      try { noise = (await env.DB.prepare("SELECT day, reason, n FROM noise_counts WHERE day >= ? ORDER BY day DESC, reason").bind(artIso(Date.now() - 2 * 24 * 3600 * 1000).slice(0, 10)).all()).results; } catch (e) {}
-      const intake = await env.DB.prepare("SELECT (SELECT ts_ms FROM events WHERE event NOT IN ('auth_reject', 'forward_gave_up') ORDER BY id DESC LIMIT 1) last_event_ms, (SELECT ts_ms FROM shadow_trades ORDER BY id DESC LIMIT 1) last_shadow_ms, (SELECT ts_ms FROM raw_samples ORDER BY id DESC LIMIT 1) last_raw_ms, (SELECT COUNT(*) FROM pending_forwards) pending_forwards").first();
-      return json({ now_ms: Date.now(), counts: c.results, noise_counts: noise, intake, rows: r.results });
-    }
-    if (url.pathname === "/raw" && request.method === "GET") {
-      if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
-      const limit = Math.min(parseInt(url.searchParams.get("limit") || "5", 10) || 5, 50);
-      const r = await env.DB.prepare("SELECT * FROM raw_samples ORDER BY id DESC LIMIT ?").bind(limit).all();
-      return json({ rows: r.results });
-    }
-    if (url.pathname === "/admin/config" && request.method === "POST") {
-      if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
-      let b; try { b = await request.json(); } catch (e) { return json({ error: "bad json" }, 400); }
-      const stored = [];
-      for (const k of CONFIG_NAMES) if (typeof b[k] === "string" && b[k].trim()) { await putCfg(env, k, b[k].trim()); stored.push(k); }
-      _cfg = null;
-      const have = (await env.DB.prepare("SELECT k, updated_ms FROM secure_config").all()).results;
-      return json({ stored, have });
-    }
-    return new Response("not found", { status: 404 });
+    return (await adminRoute(request, env, url)) || new Response("not found", { status: 404 });
   },
 };
-export { classifyShadow, normalize, settings, skipReason, shadowRow, relayLookup, evmLookup, blockAt, EVM_CHAINS, processBatch, retryPending, solPrice, SOL_CACHE_MS };
+
+export { classifyShadow, blockAt, EVM_CHAINS, evmLookup, normalize, settings, skipReason, processBatch, relayLookup, retryPending, SOL_CACHE_MS, solPrice, SHADOW_DDL, shadowRow };
