@@ -12,5 +12,6 @@ deploy-v*.js
 rollback-*.js
 shadow_log.jsonl
 shadow_cursor.json*
+paper_ledger.jsonl*
 .tmp_pull_*/
 .tools/
