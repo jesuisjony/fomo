@@ -12,6 +12,7 @@ A Cloudflare Worker that receives Solana transaction webhooks for a configured w
 | `build_deploy.py` | Writes a deploy snippet for the Cloudflare API from `worker.js` and your settings. It does not deploy anything. |
 | `common.py` | Settings loader and admin HTTP client shared by the helper scripts. |
 | `check_log.py` | Shows recent Worker events through the admin API. |
+| `check_health.py` | Reports whether webhook intake is alive: the age of the last webhook event, the age of the last shadow trade, event counts for the last day, and pending forwards. Exits non-zero when the last webhook event is older than `HEALTH_MAX_WEBHOOK_AGE_MIN` minutes or the admin API is unreachable, so a scheduler can alert on it. It only reads. It needs a Worker deployed from this repository. `test_check_health.py` tests it offline. |
 | `pull_shadow.py` | Appends new `shadow_trades` rows to a local JSONL log. `test_pull_shadow.py` tests it offline. |
 | `paper_ledger.py` | Replays the local shadow log into FIFO paper positions and marks open positions with current prices. Writes a JSONL ledger beside the log and prints a per-trader summary. It places no order and holds no key. `test_paper_ledger.py` tests it offline. |
 | `config.example.json` | Every setting name, with placeholders only. |
@@ -50,6 +51,6 @@ The helper scripts read each setting from an environment variable with the same 
 cp config.example.json config.local.json
 ```
 
-Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
+Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `HEALTH_MAX_WEBHOOK_AGE_MIN` is the number of minutes `check_health.py` allows since the last webhook event. The Worker logs no event for noise, so pick a limit longer than the quietest normal gap in your feed. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
 
 `config.local.json`, generated `deploy-v*.js` files, local shadow logs, and local paper ledgers are gitignored. Never commit them.

@@ -688,4 +688,12 @@ const USDC_BASE = "0xba5eba5eba5eba5eba5eba5eba5eba5eba5eba5e";
   const drow = await quiet(() => shadowRow(d, dn, S3, Date.now(), routeIO({ [DEX]: res([]), [GT]: res({ data: [] }) })));
   assert.match(drow.note, /liq=jup\(dex_gt=none\)|liq=none/, "unknown USD -> no skip_min");
 }
+{
+  const token = "fake-admin-token";
+  const sha = (await import("node:crypto")).createHash("sha256").update(token).digest("hex");
+  const intake = { last_event_ms: 1000, last_shadow_ms: 3000, last_raw_ms: 2000, pending_forwards: 4 };
+  const DB = { prepare: s => ({ bind: () => DB.prepare(s), all: async () => ({ results: [] }), first: async () => (/pending_forwards/.test(s) ? intake : null) }) };
+  const r = await worker.fetch(new Request("https://x/log?limit=1", { headers: { authorization: `Bearer ${token}` } }), { ...baseEnv(), ADMIN_TOKEN_SHA256: sha, DB }, { waitUntil() {} });
+  assert.deepEqual((await r.json()).intake, intake, "/log reports intake ages and pending forwards");
+}
 console.log("test_v10s: all passed");
