@@ -13,6 +13,7 @@ A Cloudflare Worker that receives Solana transaction webhooks for a configured w
 | `common.py` | Settings loader and admin HTTP client shared by the helper scripts. |
 | `check_log.py` | Shows recent Worker events through the admin API. |
 | `pull_shadow.py` | Appends new `shadow_trades` rows to a local JSONL log. `test_pull_shadow.py` tests it offline. |
+| `paper_ledger.py` | Replays the local shadow log into FIFO paper positions and marks open positions with current prices. Writes a JSONL ledger beside the log and prints a per-trader summary. It places no order and holds no key. `test_paper_ledger.py` tests it offline. |
 | `config.example.json` | Every setting name, with placeholders only. |
 
 ## Run the checks
@@ -49,6 +50,6 @@ The helper scripts read each setting from an environment variable with the same 
 cp config.example.json config.local.json
 ```
 
-Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, and `ADMIN_TOKEN`. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
+Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
 
-`config.local.json`, generated `deploy-v*.js` files, and local shadow logs are gitignored. Never commit them.
+`config.local.json`, generated `deploy-v*.js` files, local shadow logs, and local paper ledgers are gitignored. Never commit them.
