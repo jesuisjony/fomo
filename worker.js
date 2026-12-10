@@ -818,7 +818,8 @@ export default {
       const c = await env.DB.prepare("SELECT event, COUNT(*) n FROM events WHERE ts_ms > ? GROUP BY event").bind(Date.now() - 24 * 3600 * 1000).all();
       let noise = [];
       try { noise = (await env.DB.prepare("SELECT day, reason, n FROM noise_counts WHERE day >= ? ORDER BY day DESC, reason").bind(artIso(Date.now() - 2 * 24 * 3600 * 1000).slice(0, 10)).all()).results; } catch (e) {}
-      return json({ now_ms: Date.now(), counts: c.results, noise_counts: noise, rows: r.results });
+      const intake = await env.DB.prepare("SELECT (SELECT ts_ms FROM events WHERE event NOT IN ('auth_reject', 'forward_gave_up') ORDER BY id DESC LIMIT 1) last_event_ms, (SELECT ts_ms FROM shadow_trades ORDER BY id DESC LIMIT 1) last_shadow_ms, (SELECT ts_ms FROM raw_samples ORDER BY id DESC LIMIT 1) last_raw_ms, (SELECT COUNT(*) FROM pending_forwards) pending_forwards").first();
+      return json({ now_ms: Date.now(), counts: c.results, noise_counts: noise, intake, rows: r.results });
     }
     if (url.pathname === "/raw" && request.method === "GET") {
       if (!(await adminOk(request, env))) return json({ error: "unauthorized" }, 401);
