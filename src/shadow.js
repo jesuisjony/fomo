@@ -17,7 +17,8 @@ export async function shadowRow(tx, n, S, recv_ms, io = IO, env = {}) {
     if (leg) {
       const c = leg.token;
       if (STABLES.has(String(c.symbol || "").toUpperCase()) || c.address === USDC) return null;
-      Object.assign(row, { token_mint: c.address || null, symbol: c.symbol || null, token_amount: num(leg.amountFormatted),
+      const mint = c.address ? (/^0x/i.test(c.address) ? c.address.toLowerCase() : c.address) : null;
+      Object.assign(row, { token_mint: mint, symbol: c.symbol || null, token_amount: num(leg.amountFormatted),
         relay_chain: c.chainId != null ? String(c.chainId) : null });
       if (num(leg.amountUsd) != null) { row.usd_est = round(num(leg.amountUsd), 2); usdSrc = "relay"; }
       notes.push("relay=" + api);

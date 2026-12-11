@@ -1,4 +1,4 @@
-import { USDC, amount, artIso, round } from "./common.js";
+import { USDC, WSOL, amount, artIso, round } from "./common.js";
 
 const list = s => {
   if (!s) return [];
@@ -70,8 +70,22 @@ export function normalize(tx, S, recv_ms) {
     from: S.labels[t.fromUserAccount] || t.fromUserAccount, to: S.labels[t.toUserAccount] || t.toUserAccount }));
   const otherIn = transfers.filter(t => t.mint !== USDC && t.dir === "in");
   const otherOut = transfers.filter(t => t.mint !== USDC && t.dir === "out");
-  let sol = 0;
-  for (const a of tx.accountData || []) if (S.wallets.includes(a.account)) sol += a.nativeBalanceChange || 0;
+  let sol = 0, tokenChanges = false;
+  for (const a of tx.accountData || []) {
+    if (S.wallets.includes(a.account)) sol += a.nativeBalanceChange || 0;
+    for (const c of a.tokenBalanceChanges || []) {
+      tokenChanges = true;
+      if (c.mint !== WSOL || !S.wallets.includes(c.userAccount)) continue;
+      const ra = c.rawTokenAmount || {};
+      sol += Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 9) * 1e9;
+    }
+  }
+  if (!tokenChanges) for (const t of tx.tokenTransfers || []) {
+    if (t.mint !== WSOL) continue;
+    const amt = Number(t.tokenAmount || 0) * 1e9;
+    if (S.wallets.includes(t.toUserAccount)) sol += amt;
+    if (S.wallets.includes(t.fromUserAccount)) sol -= amt;
+  }
 
   const relayProgram = S.relayPrograms.some(p => programs.has(p) || accounts.has(p));
   const relaySolver = S.relaySolvers.some(p => signers.includes(p) || feePayer === p);

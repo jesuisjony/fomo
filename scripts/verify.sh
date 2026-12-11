@@ -4,6 +4,7 @@ cd "$(git rev-parse --show-toplevel)"
 python3 -I bundle.py --check
 python3 -I scripts/check_file_size.py
 node test_v10s.mjs
+node test_classify_consistency.mjs
 python3 -I test_pull_shadow.py
 python3 -I test_paper_ledger.py
 python3 -I test_check_health.py
