@@ -7,10 +7,23 @@ from common import HERE, req, setting
 SHADOW_LOG = os.environ.get("SHADOW_LOG", os.path.join(HERE, "shadow_log.jsonl"))
 PAPER_LEDGER = os.environ.get("PAPER_LEDGER", os.path.join(os.path.dirname(SHADOW_LOG), "paper_ledger.jsonl"))
 PRICE_BATCH = 50
+LOT_EPS = 1e-12
+
+
+def dust(remaining, scale):
+    return remaining <= max(LOT_EPS, scale * LOT_EPS)
 
 
 def positive(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+
+
+def norm_token(token):
+    return token.lower() if token.startswith(("0x", "0X")) else token
+
+
+def parse_ts(x):
+    return int(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
 
 
 def read_trades(path):
@@ -30,8 +43,10 @@ def read_trades(path):
             seen.add(sig)
             amount = float(d["token_amount"]) if positive(d.get("token_amount")) else None
             price = d["usd"] / amount if amount and positive(d.get("usd")) else None
-            trades.append({"sig": sig, "trader": str(d["trader"]), "side": side, "token": str(d["token"]), "symbol": d.get("symbol"),
-                           "amount": amount, "price": price})
+            trades.append({"sig": sig, "trader": str(d["trader"]), "side": side, "token": norm_token(str(d["token"])),
+                           "symbol": d.get("symbol"), "amount": amount, "price": price, "ts_ms": parse_ts(d.get("ts_ms"))})
+    if any(t["ts_ms"] is not None for t in trades):
+        trades = [t for _, t in sorted(enumerate(trades), key=lambda p: (0, p[0]) if p[1]["ts_ms"] is None else (1, p[1]["ts_ms"]))]
     return trades
 
 
@@ -48,7 +63,7 @@ def replay(trades):
             if t["price"] is None:
                 unpriced.append(as_unpriced(t, "no trade price"))
             else:
-                lots.setdefault(key, deque()).append([t["amount"], t["price"], t["sig"]])
+                lots.setdefault(key, deque()).append([t["amount"], t["price"], t["sig"], t["amount"]])
             continue
         held = lots.get(key)
         if not held:
@@ -57,14 +72,14 @@ def replay(trades):
             unpriced.append(as_unpriced(t, "no trade price"))
             continue
         matched, cost, buys = 0.0, 0.0, []
-        while held and matched < t["amount"]:
+        while held and not dust(t["amount"] - matched, t["amount"]):
             lot = held[0]
             take = min(t["amount"] - matched, lot[0])
             lot[0] -= take
             matched += take
             cost += take * lot[1]
             buys.append(lot[2])
-            if lot[0] <= 0:
+            if dust(lot[0], lot[3]):
                 held.popleft()
         if t["price"] is None:
             unpriced.append(as_unpriced(t, "no trade price"))
@@ -78,7 +93,7 @@ def replay(trades):
 def mark(lots, symbols, prices):
     opens, unpriced = [], []
     for (trader, token), held in lots.items():
-        for amount, entry, sig in held:
+        for amount, entry, sig, _ in held:
             lot = {"trader": trader, "token": token, "symbol": symbols.get(token), "sig": sig, "amount": amount}
             if token in prices:
                 opens.append(dict(lot, kind="open", entry=entry, mark=prices[token], unrealized=round(amount * (prices[token] - entry), 6)))
@@ -88,6 +103,7 @@ def mark(lots, symbols, prices):
 
 
 def fetch_prices(tokens):
+    tokens = [t for t in tokens if not t.startswith(("0x", "0X"))]
     if not tokens:
         return {}
     url = setting("PRICE_URL")

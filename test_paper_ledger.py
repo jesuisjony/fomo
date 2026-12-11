@@ -129,6 +129,58 @@ try:
         pass
     else:
         raise AssertionError("a failed price request stops the run")
+
+    evm_upper = "0xABABABABABABABABABABABABABABABABABABABAB"
+    evm_lower = "0xabababababababababababababababababababab"
+    evm_open = "0xCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD"
+
+    paper_ledger.req = req
+    calls.clear()
+    os.environ.pop("PRICE_URL", None)
+    assert real_fetch([evm_upper, evm_open]) == {} and calls == [], "evm-only tokens skip PRICE_URL and req"
+
+    os.environ["PRICE_URL"] = "https://example.invalid/price"
+    calls.clear()
+    responses[:] = [{"MINTA": {"usdPrice": 2.0}}]
+    assert real_fetch([evm_open, "MINTA"]) == {"MINTA": 2.0}
+    assert calls == [("GET", "https://example.invalid/price?ids=MINTA")], calls
+
+    extra_rows = [
+        row("f1", "delta", "BUY", "MINTF", 0.1, 10),
+        row("f2", "delta", "BUY", "MINTF", 0.2, 20),
+        row("f3", "delta", "SELL", "MINTF", 0.3, 60),
+        row("f4", "delta", "BUY", "MINTG", 100000.1, 10),
+        row("f5", "delta", "BUY", "MINTG", 100000.2, 20),
+        row("f6", "delta", "SELL", "MINTG", 200000.3, 45),
+        row("e1", "echo", "BUY", evm_upper, 5, 10),
+        row("e2", "echo", "SELL", evm_lower, 5, 25),
+        row("e3", "echo", "BUY", evm_open, 4, 8),
+        dict(row("o2", "foxtrot", "SELL", "MINTO", 2, 10), ts_ms=2000),
+        dict(row("o1", "foxtrot", "BUY", "MINTO", 2, 4), ts_ms=1000),
+    ]
+    with open(log, "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in extra_rows)
+
+    paper_ledger.fetch_prices = real_fetch
+    calls.clear()
+    os.environ.pop("PRICE_URL", None)
+    extra_summary, _ = run()
+    extra_records = [json.loads(l) for l in open(ledger).read().splitlines()]
+    assert calls == [], calls
+    assert extra_summary == {
+        "delta": {"trades": 2, "wins": 2, "win_rate": 1.0, "realized": 45.0, "unrealized": 0.0, "unpriced": 0},
+        "echo": {"trades": 1, "wins": 1, "win_rate": 1.0, "realized": 15.0, "unrealized": 0.0, "unpriced": 1},
+        "foxtrot": {"trades": 1, "wins": 1, "win_rate": 1.0, "realized": 6.0, "unrealized": 0.0, "unpriced": 0},
+    }, extra_summary
+    assert [r for r in extra_records if r["kind"] == "open"] == [], extra_records
+    evm_unpriced = [r for r in extra_records if r["kind"] == "unpriced"]
+    assert evm_unpriced == [{"kind": "unpriced", "reason": "no mark price", "trader": "echo", "token": evm_open.lower(),
+                             "symbol": "DDD", "sig": "e3", "side": "BUY", "amount": 4.0}], evm_unpriced
+    closes_by_sig = {r["sig"]: r for r in extra_records if r["kind"] == "close"}
+    assert closes_by_sig["f3"]["buy_sigs"] == ["f1", "f2"], closes_by_sig["f3"]
+    assert closes_by_sig["f6"]["buy_sigs"] == ["f4", "f5"], closes_by_sig["f6"]
+    assert closes_by_sig["e2"]["token"] == evm_lower and closes_by_sig["e2"]["buy_sigs"] == ["e1"], closes_by_sig["e2"]
+    assert closes_by_sig["o2"]["buy_sigs"] == ["o1"] and closes_by_sig["o2"]["realized"] == 6.0, closes_by_sig["o2"]
     print("test_paper_ledger: all passed")
 finally:
     shutil.rmtree(tmp)

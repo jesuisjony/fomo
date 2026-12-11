@@ -44,6 +44,13 @@ try:
     with contextlib.redirect_stdout(io.StringIO()) as out:
         pull_shadow.main(dry_run=False)
     assert json.loads(out.getvalue().strip())["appended"] == 0 and calls == ["/shadow?after=502&limit=500"], "rerun is a no-op"
+
+    rows.append({"id": 503, "sig": "s503", "ts_ms": 1700000001234, "time_iso_art": "t", "trader": "bravo", "side": "BUY", "token_mint": "M",
+                 "relay": 0, "relay_chain": None, "route": "PUMP_FUN"})
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        pull_shadow.main(dry_run=False)
+    exported = json.loads(open(log).read().splitlines()[-1])
+    assert exported["signature"] == "s503" and exported["ts_ms"] == 1700000001234, exported
     print("test_pull_shadow: all passed")
 finally:
     shutil.rmtree(tmp)
