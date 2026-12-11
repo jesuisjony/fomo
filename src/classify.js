@@ -56,8 +56,10 @@ export function classifyShadow(tx, n, S, recv_ms = Date.now()) {
   if (out && (quoteIn || inn)) { side = "SELL"; leg = out; if (!quoteIn) note = "token-to-token"; }
   else if (inn && quoteOut) { side = "BUY"; leg = inn; }
   else return null;
-  const quote = usdcLeg ? "USDC" : "SOL";
-  const quote_amount = round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
+  const tokenSwap = note === "token-to-token";
+  const quote = tokenSwap ? null : usdcLeg ? "USDC" : "SOL";
+  const quote_amount = tokenSwap ? null : round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
+  const usd_est = tokenSwap ? null : quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2);
   return { ...base, side, token_mint: leg[0], token_amount: round(Math.abs(leg[1])), quote, quote_amount,
-    usd_est: quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2), relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
+    usd_est, relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
 }

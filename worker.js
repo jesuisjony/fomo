@@ -99,8 +99,22 @@ function normalize(tx, S, recv_ms) {
     from: S.labels[t.fromUserAccount] || t.fromUserAccount, to: S.labels[t.toUserAccount] || t.toUserAccount }));
   const otherIn = transfers.filter(t => t.mint !== USDC && t.dir === "in");
   const otherOut = transfers.filter(t => t.mint !== USDC && t.dir === "out");
-  let sol = 0;
-  for (const a of tx.accountData || []) if (S.wallets.includes(a.account)) sol += a.nativeBalanceChange || 0;
+  let sol = 0, tokenChanges = false;
+  for (const a of tx.accountData || []) {
+    if (S.wallets.includes(a.account)) sol += a.nativeBalanceChange || 0;
+    for (const c of a.tokenBalanceChanges || []) {
+      tokenChanges = true;
+      if (c.mint !== WSOL || !S.wallets.includes(c.userAccount)) continue;
+      const ra = c.rawTokenAmount || {};
+      sol += Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 9) * 1e9;
+    }
+  }
+  if (!tokenChanges) for (const t of tx.tokenTransfers || []) {
+    if (t.mint !== WSOL) continue;
+    const amt = Number(t.tokenAmount || 0) * 1e9;
+    if (S.wallets.includes(t.toUserAccount)) sol += amt;
+    if (S.wallets.includes(t.fromUserAccount)) sol -= amt;
+  }
 
   const relayProgram = S.relayPrograms.some(p => programs.has(p) || accounts.has(p));
   const relaySolver = S.relaySolvers.some(p => signers.includes(p) || feePayer === p);
@@ -442,10 +456,12 @@ function classifyShadow(tx, n, S, recv_ms = Date.now()) {
   if (out && (quoteIn || inn)) { side = "SELL"; leg = out; if (!quoteIn) note = "token-to-token"; }
   else if (inn && quoteOut) { side = "BUY"; leg = inn; }
   else return null;
-  const quote = usdcLeg ? "USDC" : "SOL";
-  const quote_amount = round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
+  const tokenSwap = note === "token-to-token";
+  const quote = tokenSwap ? null : usdcLeg ? "USDC" : "SOL";
+  const quote_amount = tokenSwap ? null : round(usdcLeg ? Math.abs(f.usdc) : Math.abs(f.lamports) / 1e9);
+  const usd_est = tokenSwap ? null : quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2);
   return { ...base, side, token_mint: leg[0], token_amount: round(Math.abs(leg[1])), quote, quote_amount,
-    usd_est: quote === "USDC" ? round(quote_amount, 2) : S.solUsd == null ? null : round(quote_amount * S.solUsd, 2), relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
+    usd_est, relay_chain: isRelay ? RELAY_CHAIN_SOLANA : null, note };
 }
 
 const EVM_CHAINS = {
@@ -672,7 +688,8 @@ async function shadowRow(tx, n, S, recv_ms, io = IO, env = {}) {
     if (leg) {
       const c = leg.token;
       if (STABLES.has(String(c.symbol || "").toUpperCase()) || c.address === USDC) return null;
-      Object.assign(row, { token_mint: c.address || null, symbol: c.symbol || null, token_amount: num(leg.amountFormatted),
+      const mint = c.address ? (/^0x/i.test(c.address) ? c.address.toLowerCase() : c.address) : null;
+      Object.assign(row, { token_mint: mint, symbol: c.symbol || null, token_amount: num(leg.amountFormatted),
         relay_chain: c.chainId != null ? String(c.chainId) : null });
       if (num(leg.amountUsd) != null) { row.usd_est = round(num(leg.amountUsd), 2); usdSrc = "relay"; }
       notes.push("relay=" + api);
