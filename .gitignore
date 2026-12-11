@@ -13,5 +13,6 @@ rollback-*.js
 shadow_log.jsonl
 shadow_cursor.json*
 paper_ledger.jsonl*
+intent_log.jsonl*
 .tmp_pull_*/
 .tools/
