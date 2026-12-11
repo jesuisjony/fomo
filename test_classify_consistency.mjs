@@ -23,7 +23,7 @@ const S = settings(env);
 const addrOf = label => Object.keys(LABELS).find(a => LABELS[a] === label);
 const ALPHA = addrOf("alpha_wallet"), ALPHA_ATA = addrOf("alpha_usdc_ata");
 const BRAVO = addrOf("bravo_wallet");
-const DELTA = addrOf("delta_wallet");
+const DELTA = addrOf("delta_wallet"), DELTA_ATA = addrOf("delta_usdc_ata");
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL = "So11111111111111111111111111111111111111112";
 const POOL = fakeSol("PoolVau1t");
@@ -166,6 +166,108 @@ const res = body => ({ ok: true, status: 200, json: async () => body });
   const t3 = mkRelayBuy();
   const r3 = await shadowRow(t3, normalize(t3, S, Date.now()), S, Date.now(), ioFor(MINT_A));
   assert.equal(r3.token_mint, MINT_A);
+}
+
+{
+  const norm = t => normalize(t, S, Date.now());
+  const skip = t => skipReason(norm(t), S);
+  const swap = (acct, transfers = []) => mkTx({ feePayer: DELTA, acct, transfers });
+  const xfer = (from, to, fromAta, toAta, tokenAmount, mint) => ({
+    fromUserAccount: from, toUserAccount: to, fromTokenAccount: fromAta, toTokenAccount: toAta, tokenAmount, mint,
+  });
+
+  const solSellAcct = swap([
+    { account: DELTA, nativeBalanceChange: 500_000_000, tokenBalanceChanges: [] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, -100_000_000, 6)] },
+  ]);
+  assert.equal(norm(solSellAcct).other_tokens_out, 1);
+  assert.equal(skip(solSellAcct), null);
+
+  const solSellTransfers = swap(
+    [{ account: DELTA, nativeBalanceChange: 500_000_000, tokenBalanceChanges: [] }],
+    [xfer(DELTA, POOL, "ataA", "poolA", 100, MINT_A)],
+  );
+  assert.equal(norm(solSellTransfers).other_tokens_out, 1);
+  assert.equal(skip(solSellTransfers), null);
+
+  const wsolSellAcct = swap([
+    { account: DELTA, nativeBalanceChange: -5000, tokenBalanceChanges: [] },
+    { account: "ataWsol", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataWsol", WSOL, 500_000_000, 9)] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, -100_000_000, 6)] },
+  ]);
+  assert.deepEqual([norm(wsolSellAcct).other_tokens_in, norm(wsolSellAcct).other_tokens_out], [0, 1]);
+  assert.equal(skip(wsolSellAcct), null);
+
+  const wsolSellTransfers = swap(
+    [{ account: DELTA, nativeBalanceChange: -5000, tokenBalanceChanges: [] }],
+    [xfer(POOL, DELTA, "poolWsol", "ataWsol", 0.5, WSOL), xfer(DELTA, POOL, "ataA", "poolA", 100, MINT_A)],
+  );
+  assert.deepEqual([norm(wsolSellTransfers).other_tokens_in, norm(wsolSellTransfers).other_tokens_out], [0, 1]);
+  assert.equal(skip(wsolSellTransfers), null);
+
+  const usdcSellAcct = swap([
+    { account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, 20_000_000, 6)] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, -100_000_000, 6)] },
+  ]);
+  assert.equal(skip(usdcSellAcct), null);
+
+  const usdcSellTransfers = swap([], [
+    xfer(POOL, DELTA, "poolUsdc", DELTA_ATA, 20, USDC),
+    xfer(DELTA, POOL, "ataA", "poolA", 100, MINT_A),
+  ]);
+  assert.equal(skip(usdcSellTransfers), null);
+
+  const tokenToToken = swap([
+    { account: DELTA, nativeBalanceChange: -5000, tokenBalanceChanges: [] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, -500_000_000, 6)] },
+    { account: "ataB", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataB", MINT_B, 250_000_000, 6)] },
+  ]);
+  assert.deepEqual([norm(tokenToToken).other_tokens_in, norm(tokenToToken).other_tokens_out], [1, 1]);
+  assert.equal(skip(tokenToToken), null);
+
+  const relaySell = mkTx({
+    type: "UNKNOWN", source: "UNKNOWN", feePayer: DELTA, programs: [RELAY],
+    acct: [{ account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, 20_000_000, 6)] }],
+  });
+  assert.equal(norm(relaySell).kind, "sell_via_relay");
+  assert.equal(skip(relaySell), null);
+
+  const solBuy = swap([
+    { account: DELTA, nativeBalanceChange: -1_000_000_000, tokenBalanceChanges: [] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, 100_000_000, 6)] },
+  ]);
+  assert.equal(skip(solBuy), "skip_small_trade");
+
+  const wsolBuyTransfers = swap(
+    [{ account: DELTA, nativeBalanceChange: -5000, tokenBalanceChanges: [] }],
+    [xfer(DELTA, POOL, "ataWsol", "poolWsol", 1, WSOL), xfer(POOL, DELTA, "poolA", "ataA", 100, MINT_A)],
+  );
+  assert.deepEqual([norm(wsolBuyTransfers).other_tokens_in, norm(wsolBuyTransfers).other_tokens_out], [1, 0]);
+  assert.equal(skip(wsolBuyTransfers), "skip_small_trade");
+
+  const usdcBuyAcct = swap([
+    { account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, -50_000_000, 6)] },
+    { account: "ataA", nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, "ataA", MINT_A, 100_000_000, 6)] },
+  ]);
+  assert.equal(skip(usdcBuyAcct), "skip_small_trade");
+
+  const usdcBuyTransfers = swap([], [
+    xfer(DELTA, POOL, DELTA_ATA, "poolUsdc", 50, USDC),
+    xfer(POOL, DELTA, "poolA", "ataA", 100, MINT_A),
+  ]);
+  assert.equal(skip(usdcBuyTransfers), "skip_small_trade");
+
+  const relayBuy = mkTx({
+    type: "UNKNOWN", source: "UNKNOWN", feePayer: DELTA, programs: [RELAY],
+    acct: [{ account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, -50_000_000, 6)] }],
+  });
+  assert.equal(norm(relayBuy).kind, "buy_via_relay");
+  assert.equal(skip(relayBuy), "skip_small_trade");
+
+  const xferTx = acct => mkTx({ type: "TRANSFER", source: "SYSTEM_PROGRAM", feePayer: DELTA, acct });
+  assert.equal(skip(xferTx([{ account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, 50_000_000, 6)] }])), "skip_small_trade");
+  assert.equal(skip(xferTx([{ account: DELTA_ATA, nativeBalanceChange: 0, tokenBalanceChanges: [tbc(DELTA, DELTA_ATA, USDC, -50_000_000, 6)] }])), "skip_small_trade");
+  assert.equal(skip(xferTx([{ account: DELTA, nativeBalanceChange: 1_000_000_000, tokenBalanceChanges: [] }])), "skip_small_trade");
 }
 
 console.log("test_classify_consistency ok");

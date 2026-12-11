@@ -97,24 +97,32 @@ function normalize(tx, S, recv_ms) {
     mint: t.mint, symbol: t.mint === USDC ? "USDC" : undefined, amount: t.tokenAmount,
     dir: (watched.has(t.toUserAccount) || watched.has(t.toTokenAccount)) ? "in" : "out",
     from: S.labels[t.fromUserAccount] || t.fromUserAccount, to: S.labels[t.toUserAccount] || t.toUserAccount }));
-  const otherIn = transfers.filter(t => t.mint !== USDC && t.dir === "in");
-  const otherOut = transfers.filter(t => t.mint !== USDC && t.dir === "out");
   let sol = 0, tokenChanges = false;
+  const otherNet = {};
   for (const a of tx.accountData || []) {
     if (S.wallets.includes(a.account)) sol += a.nativeBalanceChange || 0;
     for (const c of a.tokenBalanceChanges || []) {
       tokenChanges = true;
-      if (c.mint !== WSOL || !S.wallets.includes(c.userAccount)) continue;
       const ra = c.rawTokenAmount || {};
-      sol += Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 9) * 1e9;
+      if (c.mint === WSOL) {
+        if (S.wallets.includes(c.userAccount)) sol += Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 9) * 1e9;
+      } else if (c.mint !== USDC && (watched.has(c.userAccount) || watched.has(c.tokenAccount))) {
+        otherNet[c.mint] = (otherNet[c.mint] || 0) + Number(ra.tokenAmount || 0) / 10 ** (ra.decimals ?? 6);
+      }
     }
   }
   if (!tokenChanges) for (const t of tx.tokenTransfers || []) {
-    if (t.mint !== WSOL) continue;
-    const amt = Number(t.tokenAmount || 0) * 1e9;
-    if (S.wallets.includes(t.toUserAccount)) sol += amt;
-    if (S.wallets.includes(t.fromUserAccount)) sol -= amt;
+    const amt = Number(t.tokenAmount || 0);
+    if (t.mint === WSOL) {
+      if (S.wallets.includes(t.toUserAccount)) sol += amt * 1e9;
+      if (S.wallets.includes(t.fromUserAccount)) sol -= amt * 1e9;
+    } else if (t.mint !== USDC) {
+      if (watched.has(t.toUserAccount) || watched.has(t.toTokenAccount)) otherNet[t.mint] = (otherNet[t.mint] || 0) + amt;
+      if (watched.has(t.fromUserAccount) || watched.has(t.fromTokenAccount)) otherNet[t.mint] = (otherNet[t.mint] || 0) - amt;
+    }
   }
+  const otherTokensIn = Object.values(otherNet).filter(v => v > 0).length;
+  const otherTokensOut = Object.values(otherNet).filter(v => v < 0).length;
 
   const relayProgram = S.relayPrograms.some(p => programs.has(p) || accounts.has(p));
   const relaySolver = S.relaySolvers.some(p => signers.includes(p) || feePayer === p);
@@ -133,7 +141,7 @@ function normalize(tx, S, recv_ms) {
     usdc: { net: round(net), direction, by_account: Object.fromEntries(Object.entries(byAcct).map(([k, v]) => [S.labels[k] || k, round(v)])) },
     sol_change: round(sol / 1e9, 9), relay_program_involved: relayProgram, relay_solver_signed: relaySolver,
     token_transfers: transfers.slice(0, 12), token_transfers_total: transfers.length,
-    other_tokens_in: otherIn.length, other_tokens_out: otherOut.length,
+    other_tokens_in: otherTokensIn, other_tokens_out: otherTokensOut,
     programs: [...programs].slice(0, 12).map(p => S.labels[p] || p),
     traders: [...new Set([...S.wallets.filter(w => accounts.has(w) || signers.includes(w) || (tx.tokenTransfers || []).some(t => t.fromUserAccount === w || t.toUserAccount === w)),
       ...S.tokenAccounts.filter(a => accounts.has(a))].map(a => (S.labels[a] || a).replace(/_(wallet|usdc_ata)$/, "")))],
@@ -150,6 +158,8 @@ function skipReason(n, S) {
   if (!material) return "skip_dust";
   const mins = (n.traders || []).map(t => S.minTrade[t]);
   if (mins.length && mins.every(m => m > 0)) {
+    const isExit = n.kind === "sell_via_relay" || n.kind === "sell_swap" || n.other_tokens_out > 0;
+    if (isExit) return null;
     if (n.sol_change && S.solUsd == null) return null;
     const usd = Math.max(Math.abs(n.usdc.net), Math.abs(n.sol_change) * S.solUsd);
     if (usd < Math.min(...mins)) return "skip_small_trade";
