@@ -9,10 +9,10 @@ PAGE = 500
 
 
 def to_line(r):
-    return {"time_iso_ART": r.get("time_iso_art"), "trader": r.get("trader"), "side": r.get("side"), "token": r.get("token_mint"),
-            "symbol": r.get("symbol"), "token_amount": r.get("token_amount"), "usd": r.get("usd_est"), "signature": r.get("sig"),
-            "via": f"relay:{r.get('relay_chain')}" if r.get("relay") else "solana", "venue": r.get("route"), "quote": r.get("quote"),
-            "quote_amount": r.get("quote_amount"), "mode": r.get("mode"), "liquidity_usd": r.get("liquidity_usd"),
+    return {"ts_ms": r.get("ts_ms"), "time_iso_ART": r.get("time_iso_art"), "trader": r.get("trader"), "side": r.get("side"),
+            "token": r.get("token_mint"), "symbol": r.get("symbol"), "token_amount": r.get("token_amount"), "usd": r.get("usd_est"),
+            "signature": r.get("sig"), "via": f"relay:{r.get('relay_chain')}" if r.get("relay") else "solana", "venue": r.get("route"),
+            "quote": r.get("quote"), "quote_amount": r.get("quote_amount"), "mode": r.get("mode"), "liquidity_usd": r.get("liquidity_usd"),
             "impact_300_pct": r.get("impact_300_pct"), "note": r.get("note"), "alerted": False, "source": "worker-v10s"}
 
 
