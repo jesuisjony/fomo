@@ -59,3 +59,25 @@ cp config.example.json config.local.json
 Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `HEALTH_MAX_WEBHOOK_AGE_MIN` is the number of minutes `check_health.py` allows since the last webhook event. The Worker logs no event for noise, so pick a limit longer than the quietest normal gap in your feed. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `intent.py` reads `WHALE_MCP_CMD` (Whale's local stdio MCP server, which supports `mode: "paper"`), `WHALE_MCP_URL` (an HTTP MCP endpoint serving the same `swap` tool), `WHALE_API_KEY`, `COPY_TRADE_USD`, `COPY_MAX_TRADE_USD`, `COPY_SLIPPAGE_BPS`, `SOL_USD`, and `WHALE_ALLOW_LIVE` (defaulting to `"paper"` mode and refusing `"live"` unless `WHALE_ALLOW_LIVE` is `"live"`). `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
 
 `config.local.json`, generated `deploy-v*.js` files, local shadow logs, local paper ledgers, and local intent logs are gitignored. Never commit them.
+
+### Review a paper week
+
+Run `python3 -I check_health.py --readiness <trader>` with the local trader label from
+`shadow_log.jsonl`. Keep that file and `intent_log.jsonl` beside the script. This
+offline mode reads existing records only. The command without arguments still
+checks Worker intake.
+
+The JSON report covers the last seven completed UTC days. It dates Solana paper
+fills by the matching shadow event and sums realized results from Fomo's records.
+Inspect the daily counts, missing dates, unmatched records and duplicates. A
+day without a confirmed fill leaves the week incomplete. A pass means the
+evidence is ready to request Jhonny's separate approval. Jhonny still reviews
+performance. The command neither sends a request nor starts a trade.
+
+To stop a paper run, pause the scheduler or stop invoking the paper runner.
+Preserve both logs. Check outstanding signatures against recorded outcomes
+before resuming. Resolve gaps and duplicates from the original evidence and
+keep the runner stopped if any outcome is uncertain. Resume in paper mode only
+and repeat the report. The report rehearses this sequence in memory by pausing
+replay, checking that a new record is blocked, and recovering from a checkpoint
+without counting an earlier fill twice. It cannot verify an external shutdown.
