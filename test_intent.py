@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import contextlib, io, json, os, shlex, shutil, sys, tempfile
 from decimal import Decimal
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 tmp = tempfile.mkdtemp(dir=HERE, prefix=".tmp_intent_")
@@ -223,8 +224,33 @@ try:
     stdio_cmd = f"{shlex.quote(sys.executable)} -c {shlex.quote(stdio_script)}"
     stdio_client = intent.WhaleStdioClient(stdio_cmd)
     stdio_resp = stdio_client.swap(built["command"])
+    stdio_client.close()
     assert stdio_resp["status"] == "paper_fill" and stdio_resp["echoKey"] == "fomo:sig-buy-usdc" and stdio_resp["hasApiKey"] is False, stdio_resp
     os.environ.pop("WHALE_API_KEY", None)
+
+    events = os.path.join(tmp, "events")
+    session = intent.WhaleStdioClient([sys.executable, "-I", os.path.join(HERE, "fake_mcp.py"), events])
+    entry = dict(buy_usdc, sig="entry")
+    exit_row = dict(sell_standalone, signature="exit")
+    batch = [dict(entry, sig="skip"), sell_standalone, entry, entry, dict(entry, sig="crash"), exit_row, exit_row]
+    replay_path = os.path.join(tmp, "replay.jsonl")
+    try:
+        replay = intent.process_rows(batch, cfg, client=session, log_path=replay_path)
+    finally:
+        session.close()
+    with open(events) as f:
+        assert f.read().splitlines() == ["start", "fomo:skip", "fomo:entry", "fomo:crash", "start", "fomo:exit", "closed"]
+    records = intent.read_rows(replay_path)
+    assert [r["status"] for r in records] == ["skipped", "skipped", "paper_fill", "error", "paper_fill"]
+    assert records[1]["reason"] == "no local inventory" and records[1]["command"]["sellAmount"] is None
+    assert records[-1]["buy_sigs"] == ["entry"] and records[-1]["command"]["sellAmount"] == "100000000"
+    assert replay["summary"]["alpha"] == {
+        "fills": 2, "not_sent": 0, "skipped": 2, "errors": 1, "realized": 5.0, "open_positions": {}
+    }
+
+    with patch("intent.monotonic", side_effect=[0, 0, 0, 2, 3, 3, 4]):
+        timed = intent.process_rows([entry, dict(entry, sig="next")], cfg, FakeWhale(lambda cmd: {"status": "skipped"}))
+    assert [(r["queue_ms"], r["whale_ms"]) for r in timed["records"]] == [(0, 2000), (3000, 1000)]
 
     sol_replay_log = os.path.join(tmp, "sol_replay.jsonl")
     sol_buy_row = {"signature": "sr1", "trader": "alpha", "side": "BUY", "token": MINT_B, "symbol": "BBB", "quote": "SOL"}
