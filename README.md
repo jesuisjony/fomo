@@ -60,6 +60,17 @@ Fill in your own values. List and object settings may be written as JSON values 
 
 `config.local.json`, generated `deploy-v*.js` files, local shadow logs, local paper ledgers, and local intent logs are gitignored. Never commit them.
 
+### Reconcile spot outcomes after a restart
+
+Run `python3 -I intent.py --reconcile` with Whale MCP configured. Fomo reads
+`intent_log.jsonl.live` or the path in `INTENT_LOG` with `.live` appended.
+It calls only `verify_tx` for submitted or delayed transactions and confirmations
+with missing or unmatched changes. Run it again if verification remains pending.
+Held and reverted transactions stay unbooked. Fomo records a fill only when
+confirmed changes show both the intended debit and credit.
+
+Running `intent.py` without arguments still uses paper mode and a separate log.
+
 ### Review a paper week
 
 Run `python3 -I check_health.py --readiness <trader>` with the local trader label from

@@ -6,12 +6,13 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from authorization import consume_approval, require_live_test
 from common import HERE, setting
+from spot import SOL_MINT, reconcile, spot_record
 from whale_mcp import WhaleMcpClient, WhaleStdioClient
 
 SOLANA_CHAIN = {"kind": "solana"}
 SOLANA_QUOTE_ASSETS = {
     "USDC": {"chain": SOLANA_CHAIN, "chainKey": "solana", "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "symbol": "USDC", "decimals": 6},
-    "SOL": {"chain": SOLANA_CHAIN, "chainKey": "solana", "address": "So11111111111111111111111111111111111111112", "symbol": "SOL", "decimals": 9},
+    "SOL": {"chain": SOLANA_CHAIN, "chainKey": "solana", "address": SOL_MINT, "symbol": "SOL", "decimals": 9},
 }
 ALLOWED_MODES, RELAY_SOLANA_CHAINS = ("paper", "dry_run", "live"), {"solana", "792703809"}
 
@@ -137,16 +138,60 @@ def _fill_amounts(fill):
 
 def process_rows(rows, cfg, client=None, mode="paper", log_path=None):
     require_mode(mode, cfg)
+    return _process_rows(rows, cfg, client, mode, log_path)
+
+def reconcile_pending(log_path, client, cfg=None):
+    return _process_rows((), cfg, client, "live", log_path)
+
+def _process_rows(rows, cfg, client, mode, log_path):
     book, records, seen, traders, sol_usd = PaperBook(), [], set(), set(), (cfg or {}).get("sol_usd")
-    for r in (read_rows(log_path) if log_path is not None and os.path.exists(log_path) else ()):
-        buy_raw, sell_raw = _fill_amounts(r.get("fill"))
-        if r.get("kind") != "fill" or r.get("status") != "paper_fill" or not (buy_raw and sell_raw and r.get("sig") and r.get("trader") and r.get("token")) or r["sig"] in seen or r.get("side") not in ("BUY", "SELL"):
-            continue
+    history = read_rows(log_path) if log_path and os.path.exists(log_path) else []
+    other, transactions = [], set()
+
+    def save():
+        if log_path is None: return
+        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+        tmp = str(log_path) + ".tmp"
+        with open(tmp, "w") as f:
+            f.writelines(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in other + records)
+        os.replace(tmp, log_path)
+
+    def book_record(r):
+        records.append(r)
+        if r["kind"] != "fill": return
+        buy_raw, sell_raw = _fill_amounts(r["fill"])
+        quote = r.get("quote") or ((r.get("command") or {}).get("sell" if r["side"] == "BUY" else "buy") or {}).get("symbol") or "USDC"
+        price = r.get("sol_usd", sol_usd)
+        if r["side"] == "BUY":
+            r["cost"] = book.record_buy(r["trader"], r["token"], buy_raw, sell_raw, quote, r["sig"], price, r.get("cost"))
+        else:
+            closed = book.record_sell(r["trader"], r["token"], sell_raw, buy_raw, quote, price)
+            if mode == "paper" and "realized" in r: return
+            r.update({k: closed[k] for k in ("realized", "cost", "proceeds", "buy_sigs")})
+
+    for r in history:
         cmd = r.get("command") if isinstance(r.get("command"), dict) else {}
-        quote = r.get("quote") or ((cmd.get("sell" if r["side"] == "BUY" else "buy") or {}).get("symbol")) or "USDC"
-        (book.record_buy(r["trader"], r["token"], buy_raw, sell_raw, quote, r["sig"], sol_usd=sol_usd, cost_override=r.get("cost")) if r["side"] == "BUY"
-         else book.record_sell(r["trader"], r["token"], sell_raw, buy_raw, quote, sol_usd=sol_usd))
-        seen.add(r["sig"]); traders.add(r["trader"]); records.append(r)
+        if cmd.get("mode", "paper") != mode:
+            other.append(r)
+            continue
+        if not (r.get("sig") and r.get("trader") and r.get("token")) or r["sig"] in seen or r.get("side") not in ("BUY", "SELL"):
+            continue
+        if mode == "live":
+            if r.get("status") == "duplicate":
+                seen.add(r["sig"])
+                records.append(r)
+                traders.add(r["trader"])
+                continue
+            if not r.get("outcome"): continue
+            r = reconcile(r, client)
+            tx = r["outcome"]["tx"]
+            if tx in transactions: continue
+            transactions.add(tx)
+        elif r.get("kind") != "fill" or r.get("status") != "paper_fill" or not all(_fill_amounts(r.get("fill"))):
+            continue
+        seen.add(r["sig"])
+        traders.add(r["trader"])
+        book_record(r)
     queued_at = monotonic()
     for row in rows:
         queue_ms = (monotonic() - queued_at) * 1000
@@ -178,24 +223,20 @@ def process_rows(rows, cfg, client=None, mode="paper", log_path=None):
         except (RuntimeError, OSError) as e:
             resp = {"status": "error", "reason": str(e)}
         base.update(queue_ms=queue_ms, whale_ms=(monotonic() - started) * 1000)
-        fill = resp.get("fill") if isinstance(resp, dict) else None
-        buy_raw, sell_raw = _fill_amounts(fill)
-        if isinstance(resp, dict) and resp.get("status") == "paper_fill" and buy_raw and sell_raw:
-            rec = dict(base, kind="fill", status="paper_fill", fill=fill)
-            if intent["side"] == "BUY":
-                rec["cost"] = book.record_buy(intent["trader"], intent["token"], buy_raw, sell_raw, intent["quote"], intent["sig"], sol_usd=sol_usd)
-            else:
-                closed = book.record_sell(intent["trader"], intent["token"], sell_raw, buy_raw, intent["quote"], sol_usd=sol_usd)
-                rec.update(realized=closed["realized"], cost=closed["cost"], proceeds=closed["proceeds"], buy_sigs=closed["buy_sigs"])
-            records.append(rec)
-        else:
-            records.append(dict(base, kind="intent", status=resp.get("status", "unknown") if isinstance(resp, dict) else "unknown",
-                                reason=resp.get("reason") if isinstance(resp, dict) else None))
-    if log_path is not None:
-        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
-        with open(log_path + ".tmp", "w") as f:
-            f.writelines(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in records)
-        os.replace(log_path + ".tmp", log_path)
+        if not isinstance(resp, dict): resp = {}
+        rec = dict(base, kind="intent", status=resp.get("status", "unknown"), reason=resp.get("reason"))
+        if mode == "live":
+            if intent["quote"] == "SOL" and sol_usd is not None: rec["sol_usd"] = str(sol_usd)
+            rec = spot_record(rec, resp)
+            if "outcome" in rec:
+                tx = rec["outcome"]["tx"]
+                if tx in transactions: rec = dict(base, kind="intent", status="duplicate")
+                transactions.add(tx)
+        elif mode == "paper" and "outcome" not in resp and rec["status"] == "paper_fill" and all(_fill_amounts(resp.get("fill"))):
+            rec.update(kind="fill", fill=resp["fill"])
+        book_record(rec)
+        if mode == "live": save()
+    save()
     summary = {t: {"fills": 0, "not_sent": 0, "skipped": 0, "errors": 0, "realized": 0.0, "open_positions": book.open_positions(t)} for t in sorted(traders)}
     for r in records:
         s = summary[r["trader"]]
@@ -214,16 +255,18 @@ def read_rows(path):
 def main(mode="paper"):
     shadow_log = os.environ.get("SHADOW_LOG", os.path.join(HERE, "shadow_log.jsonl"))
     intent_log = os.environ.get("INTENT_LOG", os.path.join(os.path.dirname(shadow_log), "intent_log.jsonl"))
-    if not os.path.exists(shadow_log): sys.exit(f"no shadow log at {shadow_log}: run pull_shadow.py first")
+    if mode in ("live", "reconcile"): intent_log += ".live"
+    if mode != "reconcile" and not os.path.exists(shadow_log): sys.exit(f"no shadow log at {shadow_log}: run pull_shadow.py first")
     cfg = load_settings()
     client = WhaleStdioClient(cfg["whale_mcp_cmd"]) if cfg["whale_mcp_cmd"] else (
         WhaleMcpClient(cfg["whale_mcp_url"], cfg["whale_api_key"]) if cfg["whale_mcp_url"] else None)
     try:
-        result = process_rows(read_rows(shadow_log), cfg, client=client, mode=mode, log_path=intent_log)
+        if mode == "reconcile": result = reconcile_pending(intent_log, client, cfg)
+        else: result = process_rows(read_rows(shadow_log), cfg, client=client, mode=mode, log_path=intent_log)
     finally:
         if isinstance(client, WhaleStdioClient): client.close()
     print(json.dumps(result["summary"], sort_keys=True))
     return result["summary"]
 
 if __name__ == "__main__":
-    main()
+    main("reconcile" if sys.argv[1:] == ["--reconcile"] else "paper")

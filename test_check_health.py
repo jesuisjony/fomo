@@ -104,7 +104,7 @@ runpy.run_path("check_health.py", run_name="__main__")
 def readiness(shadows, outcomes, expected_code):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for name in ("check_health.py", "common.py", "intent.py", "authorization.py", "whale_mcp.py"):
+        for name in ("check_health.py", "common.py", "intent.py", "spot.py", "authorization.py", "whale_mcp.py"):
             (root / name).write_bytes((Path(HERE) / name).read_bytes())
         logs = {"shadow_log.jsonl": shadows, "intent_log.jsonl": outcomes}
         for name, rows in logs.items():
