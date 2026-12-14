@@ -56,7 +56,7 @@ The helper scripts read each setting from an environment variable with the same 
 cp config.example.json config.local.json
 ```
 
-Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `HEALTH_MAX_WEBHOOK_AGE_MIN` is the number of minutes `check_health.py` allows since the last webhook event. The Worker logs no event for noise, so pick a limit longer than the quietest normal gap in your feed. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `intent.py` reads `WHALE_MCP_CMD` (Whale's local stdio MCP server, which supports `mode: "paper"`), `WHALE_MCP_URL` (an HTTP MCP endpoint serving the same `swap` tool), `WHALE_API_KEY`, `COPY_TRADE_USD`, `COPY_MAX_TRADE_USD`, `COPY_SLIPPAGE_BPS`, `SOL_USD`, and `WHALE_ALLOW_LIVE` (defaulting to `"paper"` mode and refusing `"live"` unless `WHALE_ALLOW_LIVE` is `"live"`). `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
+Fill in your own values. List and object settings may be written as JSON values or as JSON text. The helper scripts also use `WORKER_NAME`, `D1_DATABASE_ID`, `WORKER_BASE_URL`, `ADMIN_TOKEN`, and `PRICE_URL`. `HEALTH_MAX_WEBHOOK_AGE_MIN` is the number of minutes `check_health.py` allows since the last webhook event. The Worker logs no event for noise, so pick a limit longer than the quietest normal gap in your feed. `PRICE_URL` is a public price endpoint, such as Jupiter's price v3 API, that `paper_ledger.py` uses to mark open positions. `intent.py` reads `WHALE_MCP_CMD` (Whale's local stdio MCP server, which supports `mode: "paper"`), `WHALE_MCP_URL` (an HTTP MCP endpoint serving the same `swap` tool), `WHALE_API_KEY`, `COPY_TRADE_USD`, `COPY_MAX_TRADE_USD`, `COPY_SLIPPAGE_BPS` and `SOL_USD`. `build_deploy.py` stops with an error when a required setting is missing, and it stores only the SHA-256 of `ADMIN_TOKEN` in the Worker.
 
 `config.local.json`, generated `deploy-v*.js` files, local shadow logs, local paper ledgers, and local intent logs are gitignored. Never commit them.
 
@@ -81,3 +81,13 @@ keep the runner stopped if any outcome is uncertain. Resume in paper mode only
 and repeat the report. The report rehearses this sequence in memory by pausing
 replay, checking that a new record is blocked, and recovering from a checkpoint
 without counting an earlier fill twice. It cannot verify an external shutdown.
+
+## Single-use live approvals
+
+Fomo defaults to paper mode. Paper and dry runs need no approval. The old `WHALE_ALLOW_LIVE` setting has no effect.
+
+For a live test, Fomo takes the reviewed run ID from `FOMO_RUN_ID`, a unique test ID from `FOMO_TEST_ID` and the expiry in Unix seconds from `FOMO_EXPIRES_AT`. These identify the proposed test. Only Jhonny’s signature authorizes it.
+
+Jhonny reviews the exact bytes from `authorization.approval_payload(run_id, test_id, expires_at, command)` and signs them with OpenSSH in the `fomo-live` namespace. The payload includes the strategy, action and complete live swap command. Store the detached signature in `secrets/approval.sig`. Provision `secrets/allowed_signers` independently with only the `jhonny` principal and his trusted public key. Keep signing material off the runner.
+
+All processes must share the same persistent `secrets/fomo-approvals.sqlite3` database. Fomo records the test ID before sending. A crash or lost response consumes the approval. Reconcile the outcome before requesting a fresh test. Never reset the database or restore an older copy while approvals are valid.
