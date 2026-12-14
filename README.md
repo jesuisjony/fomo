@@ -60,7 +60,6 @@ Fill in your own values. List and object settings may be written as JSON values 
 
 `config.local.json`, generated `deploy-v*.js` files, local shadow logs, local paper ledgers, and local intent logs are gitignored. Never commit them.
 
-<<<<<<< HEAD
 ### Review a paper week
 
 Run `python3 -I check_health.py --readiness <trader>` with the local trader label from
@@ -82,7 +81,7 @@ keep the runner stopped if any outcome is uncertain. Resume in paper mode only
 and repeat the report. The report rehearses this sequence in memory by pausing
 replay, checking that a new record is blocked, and recovering from a checkpoint
 without counting an earlier fill twice. It cannot verify an external shutdown.
-=======
+
 ## Single-use live approvals
 
 Fomo defaults to paper mode. Paper and dry runs need no approval. The old `WHALE_ALLOW_LIVE` setting has no effect.
@@ -92,4 +91,3 @@ For a live test, Fomo takes the reviewed run ID from `FOMO_RUN_ID`, a unique tes
 Jhonny reviews the exact bytes from `authorization.approval_payload(run_id, test_id, expires_at, command)` and signs them with OpenSSH in the `fomo-live` namespace. The payload includes the strategy, action and complete live swap command. Store the detached signature in `secrets/approval.sig`. Provision `secrets/allowed_signers` independently with only the `jhonny` principal and his trusted public key. Keep signing material off the runner.
 
 All processes must share the same persistent `secrets/fomo-approvals.sqlite3` database. Fomo records the test ID before sending. A crash or lost response consumes the approval. Reconcile the outcome before requesting a fresh test. Never reset the database or restore an older copy while approvals are valid.
->>>>>>> c66ef9f (feat(intent): require a signed single-use approval for each live test)
