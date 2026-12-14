@@ -8,6 +8,8 @@ node test_classify_consistency.mjs
 python3 -I test_pull_shadow.py
 python3 -I test_paper_ledger.py
 python3 -I test_intent.py
+python3 -I test_spot.py
+python3 -I test_mcp_outcomes.py
 python3 -I test_authorization.py
 python3 -I test_check_health.py
 python3 -I scripts/test_scan_wallets.py
