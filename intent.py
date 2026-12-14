@@ -4,6 +4,7 @@ from collections import deque
 from time import monotonic
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from authorization import consume_approval, require_live_test
 from common import HERE, setting
 from whale_mcp import WhaleMcpClient, WhaleStdioClient
 
@@ -36,12 +37,12 @@ def load_settings():
     return {"copy_trade_usd": _pos_decimal(s("COPY_TRADE_USD")), "copy_max_trade_usd": _pos_decimal(s("COPY_MAX_TRADE_USD")),
             "copy_slippage_bps": _parse_int(s("COPY_SLIPPAGE_BPS"), 0), "sol_usd": _pos_decimal(s("SOL_USD")),
             "whale_mcp_cmd": s("WHALE_MCP_CMD"), "whale_mcp_url": s("WHALE_MCP_URL"),
-            "whale_api_key": s("WHALE_API_KEY"), "allow_live": s("WHALE_ALLOW_LIVE")}
+            "whale_api_key": s("WHALE_API_KEY"), "run_id": s("FOMO_RUN_ID"),
+            "test_id": s("FOMO_TEST_ID"), "expires_at": _parse_int(s("FOMO_EXPIRES_AT"))}
 
 def require_mode(mode, cfg):
     if mode not in ALLOWED_MODES: raise ValueError(f"unsupported mode: {mode}")
-    if mode == "live" and (cfg or {}).get("allow_live") != "live":
-        raise PermissionError("live mode refused: set WHALE_ALLOW_LIVE=live to enable")
+    if mode == "live": require_live_test(cfg or {})
     return mode
 
 def _chain_key(row):
@@ -165,6 +166,12 @@ def process_rows(rows, cfg, client=None, mode="paper", log_path=None):
             reasons = list(intent["missing"]) + (["WHALE_MCP_CMD/WHALE_MCP_URL"] if client is None else [])
             records.append(dict(base, kind="intent", status="not_sent", reason="missing " + ", ".join(reasons) if reasons else "not ready"))
             continue
+        if mode == "live":
+            try:
+                consume_approval(cfg, intent["command"])
+            except PermissionError:
+                records.append(dict(base, kind="intent", status="not_sent", reason="live approval refused"))
+                continue
         started = monotonic()
         try:
             resp = client.swap(intent["command"])
