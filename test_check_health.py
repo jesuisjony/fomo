@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 import http.server, json, os, socket, subprocess, sys, threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOKEN = "fake-admin-token-0123"
@@ -86,4 +89,59 @@ with socket.socket() as s:
     closed = s.getsockname()[1]
 code, out = run(f"http://127.0.0.1:{closed}")
 assert code != 0 and "admin API unreachable" in out and "Traceback" not in out, out
+
+
+OFFLINE_RUN = """
+import runpy, sys
+def offline(event, args):
+    if event.startswith("socket.") or event in ("subprocess.Popen", "os.system"):
+        raise AssertionError(event)
+sys.addaudithook(offline)
+runpy.run_path("check_health.py", run_name="__main__")
+"""
+
+
+def readiness(shadows, outcomes, expected_code):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name in ("check_health.py", "common.py", "intent.py", "whale_mcp.py"):
+            (root / name).write_bytes((Path(HERE) / name).read_bytes())
+        logs = {"shadow_log.jsonl": shadows, "intent_log.jsonl": outcomes}
+        for name, rows in logs.items():
+            (root / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+        before = {name: (root / name).read_bytes() for name in logs}
+        result = subprocess.run([sys.executable, "-I", "-c", OFFLINE_RUN, "--readiness", "candidate"],
+                                cwd=root, capture_output=True, text=True, timeout=10)
+        assert result.returncode == expected_code, result
+        assert before == {name: (root / name).read_bytes() for name in logs}
+        report = json.loads(result.stdout)
+        assert report["can_request_approval"] is (expected_code == 0), report
+        return report
+
+
+today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+week = [today - timedelta(days=i) for i in range(7, 0, -1)]
+shadows, fills = [], []
+for i, day in enumerate(week):
+    trade = dict(trader="candidate", token="asset", side="SELL" if i == 6 else "BUY")
+    shadows.append(dict(trade, signature=str(i), ts_ms=int(day.timestamp() * 1000)))
+    fills.append(dict(trade, sig=str(i), kind="fill", status="paper_fill", command={"mode": "paper"},
+                      fill={"buy": {"amount": "1"}, "sell": {"amount": "1"}}))
+fills[-1]["realized"] = -1.25
+complete = readiness(shadows, fills, 0)
+assert complete["days"] == {day.date().isoformat(): 1 for day in week}, complete
+assert complete["realized"] == -1.25, complete
+assert complete["rehearsal"]["stopped"] and complete["rehearsal"]["recovered"], complete
+
+other = dict(shadows[0], trader="other")
+current = dict(shadows[0], signature="today", ts_ms=int(today.timestamp() * 1000))
+missing = readiness(shadows[1:] + [other, current], fills[1:], 1)
+assert missing["missing_days"] == [week[0].date().isoformat()], missing
+assert readiness(shadows + [dict(shadows[0], signature="pending")], fills, 1)["gaps"]
+assert readiness(shadows, fills + [dict(fills[0], sig="orphan")], 1)["gaps"]
+assert readiness(shadows + [shadows[0]], fills, 1)["duplicates"]
+duplicate = readiness(shadows, fills + [fills[-1]], 1)
+assert duplicate["duplicates"] and duplicate["realized"] != -2.5, duplicate
+for invalid in (dict(command={"mode": "live"}), dict(status="error"), dict(token="wrong"), dict(fill={})):
+    assert readiness(shadows, [dict(fills[0], **invalid)] + fills[1:], 1)["gaps"]
 print("test_check_health: all passed")
