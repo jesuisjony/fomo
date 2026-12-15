@@ -1,0 +1,25 @@
+# Public flow and trend benchmarks
+
+Run from the repository root with Bash. Use a fresh external directory for the public Binance BTCUSDT archives.
+
+```bash
+data=$(mktemp -d)
+base=https://data.binance.vision/data
+for month in {01..12}; do
+  for path in spot futures/um; do
+    curl -fsSL "$base/$path/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-$month.zip" -o "$data/${path%/um}-$month.zip" || exit 1
+  done
+  curl -fsSL "$base/futures/um/monthly/fundingRate/BTCUSDT/BTCUSDT-fundingRate-2024-$month.zip" -o "$data/funding-$month.zip" || exit 1
+done
+python3 paper_replay.py "$data"
+python3 -m unittest test_paper_replay
+```
+
+Spot follows aggressive buyers when their base volume exceeds aggressive sellers, otherwise staying flat. This public flow benchmark does not measure private trader copying. The perpetual benchmark follows the previous daily candle direction, skipping ties. Both use the prior completed UTC day, enter at the next open and exit at that day's close. The first day supplies history only.
+
+The report compounds directional returns and measures maximum peak-to-trough loss at daily closes. Win rate excludes flat days without trades. Perpetual returns approximate funding by charging the sum of the day's published rates to longs and crediting shorts, including the opening settlement. Exact settlement timing, liquidation, fees, latency and slippage are omitted. These are idealized historical benchmarks only.
+
+| Market (2024) | Win rate | Max drawdown | PnL |
+|---|---:|---:|---:|
+| Spot | 53.69% | 16.26% | +77.95% |
+| Perpetual | 46.30% | 37.87% | -24.97% |
