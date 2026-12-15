@@ -22,3 +22,19 @@ def daily_statistics(calendar):
         "sharpe": annual / deviation if deviation else None,
         "sortino": annual / downside if downside else None,
     }
+
+
+def cost_sensitivity(calendar, costs):
+    """Charge each completed round trip once, keeping idle days in the calendar."""
+    from paper_replay import metrics
+
+    gross = list(calendar)
+    scenarios = []
+    for cost in costs:
+        if not isfinite(cost) or cost < 0:
+            raise ValueError("Expected finite nonnegative execution costs")
+        net = [None if r is None else r - cost for r in gross]
+        stats = daily_statistics(net)
+        win, drawdown, pnl = metrics(r for r in net if r is not None)
+        scenarios.append(dict(stats, win_rate=win, drawdown=drawdown, pnl=pnl))
+    return scenarios

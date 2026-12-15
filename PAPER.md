@@ -23,3 +23,5 @@ The report compounds directional returns and measures maximum peak-to-trough los
 |---|---:|---:|---:|
 | Spot | 53.69% | 16.26% | +77.95% |
 | Perpetual | 46.30% | 37.87% | -24.97% |
+
+Use `paper_statistics.cost_sensitivity(calendar, costs)` with one decimal return per UTC day after funding and before execution costs. Use None on idle days and zero on completed flat trades. Each supplied decimal cost covers both sides of a trade including fees, spread and slippage. Scenario order follows input order. This summary assumes at most one round trip per day. It cannot reconstruct missing fills or enforce signal timing.
