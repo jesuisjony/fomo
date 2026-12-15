@@ -37,6 +37,15 @@ def history(root, kind):
 
 
 def replay(kind, bars, funding):
+    if len(bars) != len(funding) or not all(map(isfinite, funding)):
+        raise ValueError("Expected aligned finite funding")
+    for bar in bars:
+        if not all(isfinite(x) and x > 0 for x in (float(bar[1]), float(bar[4]))):
+            raise ValueError("Expected positive finite prices")
+        if kind == "spot":
+            volume, buys = float(bar[5]), float(bar[9])
+            if not isfinite(volume) or not 0 <= buys <= volume:
+                raise ValueError("Invalid spot volume")
     for previous, current, rate in zip(bars, bars[1:], funding[1:]):
         if kind == "spot":
             buys = float(previous[9])
