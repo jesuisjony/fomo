@@ -38,3 +38,16 @@ class CalendarTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InputTest(unittest.TestCase):
+    def test_invalid_rows_cannot_silently_remove_days(self):
+        bar = [None, 1, None, None, 1, 1, None, None, None, 0]
+        for funding in ([0], [0, 0, 0], [0, float("nan")]):
+            with self.assertRaises(ValueError):
+                list(replay("spot", [bar, bar], funding))
+        for column, value in [(1, 0), (4, float("nan")), (5, float("inf")), (9, 2)]:
+            bad = bar.copy()
+            bad[column] = value
+            with self.assertRaises(ValueError):
+                list(replay("spot", [bad, bar], [0, 0]))
