@@ -1,0 +1,73 @@
+"""Offline BTCUSDT benchmarks on Binance public monthly archives."""
+
+import csv
+from datetime import date
+from io import TextIOWrapper
+from math import isfinite
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+
+def rows(root, kind):
+    for month in range(1, 13):
+        with ZipFile(root / f"{kind}-{month:02}.zip") as archive:
+            name, = archive.namelist()
+            with archive.open(name) as stream:
+                reader = csv.reader(TextIOWrapper(stream))
+                if kind != "spot":
+                    next(reader)
+                yield from reader
+
+
+def history(root, kind):
+    bars = list(rows(root, kind))
+    days = (date(2025, 1, 1) - date(2024, 1, 1)).days
+    start = (date(2024, 1, 1) - date(1970, 1, 1)).days
+    if [int(b[0]) for b in bars] != [(start + i) * 86400000 for i in range(days)]:
+        raise ValueError("Expected complete UTC daily history")
+    funding = [0.] * days
+    if kind == "futures":
+        rates = list(rows(root, "funding"))
+        if [int(r[0]) // 3600000 for r in rates] != list(range(start*24, (start+days)*24, 8)):
+            raise ValueError("Incomplete funding history")
+        for i, row in enumerate(rates):
+            funding[i // 3] += float(row[2])
+    return bars, funding
+
+
+def replay(kind, bars, funding):
+    for previous, current, rate in zip(bars, bars[1:], funding[1:]):
+        if kind == "spot":
+            buys = float(previous[9])
+            sells = float(previous[5]) - buys
+            side = int(buys > sells)
+        elif kind == "futures":
+            change = float(previous[4]) - float(previous[1])
+            side = (change > 0) - (change < 0)
+        else:
+            raise ValueError("Unknown market")
+        if side:
+            yield side * (float(current[4]) / float(current[1]) - 1 - rate)
+
+
+def metrics(returns):
+    equity = peak = 1.
+    drawdown = wins = count = 0
+    for value in returns:
+        if not isfinite(value) or value <= -1:
+            raise ValueError("Invalid return or exhausted equity")
+        equity *= 1 + value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, 1 - equity / peak)
+        count += 1
+        wins += value > 0
+    if not count:
+        raise ValueError("No trades")
+    return wins / count, drawdown, equity - 1
+
+
+if __name__ == "__main__":
+    for market in ("spot", "futures"):
+        result = metrics(replay(market, *history(Path(sys.argv[1]), market)))
+        print(market, "win {:.2%} drawdown {:.2%} PnL {:.2%}".format(*result))
