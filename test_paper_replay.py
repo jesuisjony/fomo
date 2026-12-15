@@ -20,5 +20,21 @@ class ReplayTest(unittest.TestCase):
             metrics([])
 
 
+
+
+class CalendarTest(unittest.TestCase):
+    def test_idle_days_and_flat_trades(self):
+        from paper_statistics import daily_statistics
+
+        result = daily_statistics([None, .02, -.01, 0])
+        self.assertEqual(result["completed"], 3)
+        self.assertAlmostEqual(result["expectancy"], .01 / 3)
+        self.assertEqual(result["profit_factor"], 2)
+        self.assertAlmostEqual(result["sortino"], 365 ** .5 / 2)
+        self.assertIsNone(daily_statistics([0])["sharpe"])
+        with self.assertRaises(ValueError):
+            daily_statistics([float("nan")])
+
+
 if __name__ == "__main__":
     unittest.main()
