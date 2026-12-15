@@ -36,8 +36,6 @@ class CalendarTest(unittest.TestCase):
             daily_statistics([float("nan")])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class InputTest(unittest.TestCase):
@@ -51,3 +49,20 @@ class InputTest(unittest.TestCase):
             bad[column] = value
             with self.assertRaises(ValueError):
                 list(replay("spot", [bad, bar], [0, 0]))
+
+    def test_cost_sensitivity_includes_flat_trades_and_preserves_idle_days(self):
+        from paper_statistics import cost_sensitivity, daily_statistics
+
+        gross = [None, .1, 0, -.1]
+        base, stress = cost_sensitivity(iter(gross), [0, .01])
+        self.assertEqual(base["completed"], 3)
+        self.assertAlmostEqual(stress["pnl"], 1.09 * .99 * .89 - 1)
+        self.assertAlmostEqual(stress["sharpe"], daily_statistics([None, .09, -.01, -.11])["sharpe"])
+        self.assertEqual(gross, [None, .1, 0, -.1])
+        for cost in (-1, float("nan"), float("inf"), 1):
+            with self.assertRaises(ValueError):
+                cost_sensitivity(gross, [cost])
+
+
+if __name__ == "__main__":
+    unittest.main()
