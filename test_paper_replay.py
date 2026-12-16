@@ -64,10 +64,6 @@ class InputTest(unittest.TestCase):
                 cost_sensitivity(gross, [cost])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CalendarTests(unittest.TestCase):
     def test_explicit_idle_days_and_leap_day(self):
         from datetime import date
@@ -81,3 +77,40 @@ class CalendarTests(unittest.TestCase):
                     [(start, False)] + rows[1:]]:
             with self.assertRaises(ValueError):
                 dated_sensitivity(start, end, bad, [0])
+
+
+class AuditTests(unittest.TestCase):
+    def test_spot_matches_dates_charges_flat_trades_and_keeps_idle_days(self):
+        from datetime import date
+        from paper_audit import compare
+        from paper_statistics import daily_statistics
+
+        def bar(buy, close):
+            return [None, 1, None, None, close, 1, None, None, None, int(buy)]
+
+        bars = [bar(True, 2), bar(False, 3), bar(True, 1), bar(False, 1.5)]
+        start, end = date(2024, 1, 3), date(2024, 1, 4)
+        base, paid, delayed, delayed_paid = compare("spot", bars, [0]*4, start, end, [0, .01])
+        self.assertEqual(base["pnl"], .5)
+        self.assertAlmostEqual(paid["pnl"], .49)
+        self.assertEqual(delayed["completed"], 1)
+        self.assertEqual(delayed["pnl"], 0)
+        self.assertAlmostEqual(delayed_paid["pnl"], -.01)
+        self.assertEqual(delayed_paid["sharpe"], daily_statistics([-.01, None])["sharpe"])
+        for first, last in [(date(2024, 1, 2), end), (start, date(2024, 1, 5))]:
+            with self.assertRaises(ValueError):
+                compare("spot", bars, [0]*4, first, last, [0])
+
+    def test_delayed_perpetual_uses_execution_day_funding(self):
+        from datetime import date
+        from paper_audit import compare
+
+        bars = [[None, 1, None, None, close] for close in (.8, 1.2, 1.1)]
+        day = date(2024, 1, 3)
+        base, delayed = compare("futures", bars, [0, .5, .02], day, day, [.01])
+        self.assertAlmostEqual(base["pnl"], .07)
+        self.assertAlmostEqual(delayed["pnl"], -.09)
+
+
+if __name__ == "__main__":
+    unittest.main()
