@@ -50,3 +50,47 @@ whole-day delay does not model intraday latency. The full 2024 results above
 were already observed. A retrospective split cannot establish independent
 out-of-sample performance. That requires an unseen period and rules fixed in
 advance. These public archives cannot validate historical private trader rankings.
+
+## Frozen public paper evaluation
+
+The [paper workflow](.github/workflows/paper.yml) separates public data retrieval
+from offline evaluation. It runs a historical comparison on the workflow PR and
+can be dispatched manually. Scheduled February runs on the 5th, 12th and 19th
+allow time for Binance to publish monthly files. All retries use the same fixed
+periods. Only the first completed prospective report counts as an unseen test.
+Later runs replicate that test. They cannot provide additional independent trials.
+
+The historical window uses January 3 through December 31, 2024. The prospective
+window is January 3 through 31, 2027 UTC. Both use January 1 and 2 for signal
+history. The collector cannot request the prospective month before February 2027.
+It accepts official Binance BTCUSDT monthly spot and USD-M klines and funding
+ZIPs only, verifies their published SHA-256 checksums and leaves them on the
+ephemeral runner. Newer spot archives use microsecond timestamps. Perpetual
+and funding series use milliseconds. A failed download, bad checksum, unexpected
+calendar or missing funding record stops the run. The workflow pins the replay
+implementation by hashing the source files. Do not update it after observing
+prospective results and describe the rerun as unseen.
+
+To reproduce with an empty directory outside the checkout, acquire the data first.
+
+```bash
+data=$(mktemp -d)
+python3 paper_archives.py "$data"
+```
+
+Then run the following offline.
+
+```bash
+FOMO_PAPER_COSTS=$(python3 paper_forward.py "$data" --stress)
+export FOMO_PAPER_COSTS
+python3 paper_forward.py "$data"
+```
+
+Each market and delay has a gross and a stressed scenario. The workflow derives
+the round-trip stress from the median absolute 2024 spot open-to-close return.
+This deliberately severe sensitivity test is shared across markets. It does not
+estimate actual fees or execution quality. The replay rejects absent or altered
+stress values. No repository variable, credential or trading setting is needed.
+Only aggregate statistics reach the run summary. Missing public archives must
+not be replaced by a different venue or by idle sessions. The short prospective
+window cannot validate private rankings or establish durable profitability.

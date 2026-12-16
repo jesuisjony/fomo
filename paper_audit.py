@@ -9,10 +9,9 @@ from paper_replay import daily_replay, history
 from paper_statistics import dated_sensitivity
 
 
-def compare(kind, bars, funding, start, end, costs):
-    first = date(2024, 1, 1)
-    if not first + timedelta(days=2) <= start <= end <= date(2024, 12, 31):
-        raise ValueError("Both signals need prior history within 2024")
+def compare(kind, bars, funding, start, end, costs, *, first=date(2024, 1, 1)):
+    if not first + timedelta(days=2) <= start <= end <= date(first.year, 12, 31):
+        raise ValueError("Both signals need prior history within the evaluation year")
     scenarios = []
     for delay in (0, 1):
         returns = daily_replay(kind, bars, funding, delay)
