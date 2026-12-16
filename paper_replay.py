@@ -36,7 +36,13 @@ def history(root, kind):
     return bars, funding
 
 
-def replay(kind, bars, funding):
+def daily_replay(kind, bars, funding, delay=0):
+    """Yield None for idle sessions. Delay counts extra UTC days after the signal."""
+    if kind not in ("spot", "futures"):
+        raise ValueError("Unknown market")
+    if type(delay) is not int or delay < 0:
+        raise ValueError("Expected nonnegative whole-day delay")
+    lag = delay + 1
     if len(bars) != len(funding) or not all(map(isfinite, funding)):
         raise ValueError("Expected aligned finite funding")
     for bar in bars:
@@ -46,18 +52,22 @@ def replay(kind, bars, funding):
             volume, buys = float(bar[5]), float(bar[9])
             if not isfinite(volume) or not 0 <= buys <= volume:
                 raise ValueError("Invalid spot volume")
-    for previous, current, rate in zip(bars, bars[1:], funding[1:]):
+    for previous, current, rate in zip(bars, bars[lag:], funding[lag:]):
         if kind == "spot":
             buys = float(previous[9])
             sells = float(previous[5]) - buys
             side = int(buys > sells)
-        elif kind == "futures":
+        else:
             change = float(previous[4]) - float(previous[1])
             side = (change > 0) - (change < 0)
-        else:
-            raise ValueError("Unknown market")
         if side:
             yield side * (float(current[4]) / float(current[1]) - 1 - rate)
+        else:
+            yield None
+
+
+def replay(kind, bars, funding):
+    yield from (r for r in daily_replay(kind, bars, funding) if r is not None)
 
 
 def metrics(returns):
