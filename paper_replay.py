@@ -9,8 +9,8 @@ import sys
 from zipfile import ZipFile
 
 
-def rows(root, kind):
-    for month in range(1, 13):
+def rows(root, kind, months):
+    for month in months:
         with ZipFile(root / f"{kind}-{month:02}.zip") as archive:
             name, = archive.namelist()
             with archive.open(name) as stream:
@@ -20,15 +20,19 @@ def rows(root, kind):
                 yield from reader
 
 
-def history(root, kind):
-    bars = list(rows(root, kind))
-    days = (date(2025, 1, 1) - date(2024, 1, 1)).days
-    start = (date(2024, 1, 1) - date(1970, 1, 1)).days
-    if [int(b[0]) for b in bars] != [(start + i) * 86400000 for i in range(days)]:
+def history(root, kind, *, year=2024, through=12):
+    months = range(1, through + 1)
+    bars = list(rows(root, kind, months))
+    first = date(year, 1, 1)
+    stop = date(year + 1, 1, 1) if through == 12 else date(year, through + 1, 1)
+    days = (stop - first).days
+    start = (first - date(1970, 1, 1)).days
+    unit = 86400000000 if kind == "spot" and year >= 2025 else 86400000
+    if [int(b[0]) for b in bars] != [(start + i) * unit for i in range(days)]:
         raise ValueError("Expected complete UTC daily history")
     funding = [0.] * days
     if kind == "futures":
-        rates = list(rows(root, "funding"))
+        rates = list(rows(root, "funding", months))
         if [int(r[0]) // 3600000 for r in rates] != list(range(start*24, (start+days)*24, 8)):
             raise ValueError("Incomplete funding history")
         for i, row in enumerate(rates):

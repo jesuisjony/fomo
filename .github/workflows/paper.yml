@@ -1,0 +1,41 @@
+name: Public paper replay
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/paper.yml
+  workflow_dispatch:
+  schedule:
+    - cron: "31 7 5,12,19 2 *"
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check the frozen implementation
+        run: |
+          actual=$(git hash-object paper_archives.py paper_forward.py paper_audit.py paper_replay.py paper_statistics.py | git hash-object --stdin)
+          test "$actual" = 6dae2a28b0f758272128691644b8a2f834919e99
+      - name: Acquire checksummed public archives
+        run: python3 paper_archives.py "$RUNNER_TEMP"
+      - name: Compare locally and report aggregates only
+        run: |
+          FOMO_PAPER_COSTS=$(python3 paper_forward.py "$RUNNER_TEMP" --stress)
+          export FOMO_PAPER_COSTS
+          python3 paper_forward.py "$RUNNER_TEMP" > "$RUNNER_TEMP/report.json"
+          cat "$RUNNER_TEMP/report.json"
+          {
+            echo '### Public paper replay'
+            echo 'Stress uses the historical median absolute spot move. It does not estimate fees.'
+            echo 'Retrospective periods are in-sample. Repeated runs use the same fixed window.'
+            echo '```json'
+            cat "$RUNNER_TEMP/report.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
