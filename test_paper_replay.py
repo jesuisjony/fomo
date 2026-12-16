@@ -66,3 +66,18 @@ class InputTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CalendarTests(unittest.TestCase):
+    def test_explicit_idle_days_and_leap_day(self):
+        from datetime import date
+        from paper_statistics import dated_sensitivity, cost_sensitivity
+
+        start, leap, end = date(2024, 2, 28), date(2024, 2, 29), date(2024, 3, 1)
+        rows = [(start, 0.), (leap, None), (end, -.01)]
+        self.assertEqual(dated_sensitivity(start, end, iter(rows), [0]),
+                         cost_sensitivity([0., None, -.01], [0]))
+        for bad in [rows[::2], rows[:-1], rows + rows[-1:], rows[::-1],
+                    [(start, False)] + rows[1:]]:
+            with self.assertRaises(ValueError):
+                dated_sensitivity(start, end, bad, [0])

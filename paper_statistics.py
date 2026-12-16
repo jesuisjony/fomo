@@ -38,3 +38,24 @@ def cost_sensitivity(calendar, costs):
         win, drawdown, pnl = metrics(r for r in net if r is not None)
         scenarios.append(dict(stats, win_rate=win, drawdown=drawdown, pnl=pnl))
     return scenarios
+
+
+def dated_sensitivity(start, end, observations, costs):
+    """Require explicit idle days so missing evidence cannot improve ratios."""
+    from datetime import timedelta
+
+    if end < start:
+        raise ValueError("Reversed calendar")
+    expected = start
+    calendar = []
+    for day, value in observations:
+        if day != expected or day > end:
+            raise ValueError("Missing, repeated or out-of-order day")
+        if isinstance(value, bool):
+            raise ValueError("Expected decimal return or explicit idle day")
+        calendar.append(value)
+        if day != end:
+            expected += timedelta(days=1)
+    if len(calendar) != (end - start).days + 1:
+        raise ValueError("Incomplete calendar")
+    return cost_sensitivity(calendar, costs)

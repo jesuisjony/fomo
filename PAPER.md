@@ -25,3 +25,5 @@ The report compounds directional returns and measures maximum peak-to-trough los
 | Perpetual | 46.30% | 37.87% | -24.97% |
 
 Use `paper_statistics.cost_sensitivity(calendar, costs)` with one decimal return per UTC day after funding and before execution costs. Use None on idle days and zero on completed flat trades. Each supplied decimal cost covers both sides of a trade including fees, spread and slippage. Scenario order follows input order. This summary assumes at most one round trip per day. It cannot reconstruct missing fills or enforce signal timing.
+
+Use `dated_sensitivity(start, end, observations, costs)` with inclusive UTC dates and ordered (date, return) pairs for a fixed research window. Record idle days explicitly. Never mark a missing feed as idle.
