@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [H1 Post-graduation pullback](https://github.com/jesuisjony/fomo/issues/41) | Blocked | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h1.md) |
 | [H2 Volume breakout](https://github.com/jesuisjony/fomo/issues/42) | Scored with volume proxy | -13.49% | -1.67% | -2.35% | 1 | Undefined | 3.98% | FAIL | [Results and replay](h2.md) |
-| [H3 Panic reversal](https://github.com/jesuisjony/fomo/issues/43) | Pending | | | | | | | | |
+| [H3 Panic reversal](https://github.com/jesuisjony/fomo/issues/43) | Scored with volume proxy | 0.00% | -4.05% | -3.96% | 1 | Undefined | 4.63% | FAIL | [Results and replay](h3.md) |
 | [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Pending | | | | | | | | |
 
 All three net returns must exceed zero. The held-out 60s run needs at least 20 closed trades, a top token share below 50%, and drawdown at most 25%. Link each result to its script, dataset digest, source, retrieval time, and full report. Explain every failed check before moving on.
@@ -35,6 +35,6 @@ Call `path = fetch(pools, start, end)` from `strategies.data`. The default cache
 
 Pass the verified minute bars and UTC Unix bounds to `strategies.gate.evaluate(bars, start, end, fit)`. Use a 60 to 90 day window with an exclusive end. The evaluator calls `fit(training_bars)` once. Return a factory that creates a fresh `on_close` function with the chosen parameters for each half. Each call receives a tuple of bars for one minute and returns an iterable of `(chain, token, enter)` tuples. Use true for entry and false for exit.
 
-Both halves start flat. Both delays replay the same signals at the delayed minute open. Each free slot receives an equal share of remaining cash, with three slots in total. The engine deducts overhead and pool fees on each side. It estimates constant-product impact from half the pool liquidity on the quote side. A missing held bar or lost liquidity writes off the position. The last close liquidates remaining positions after costs.
+Both halves start flat. Both delays replay the same signals at the delayed minute open unless a hypothesis specifies adverse fills. Each free slot receives an equal share of remaining cash, with three slots in total. The engine deducts overhead and pool fees on each side. It estimates constant-product impact from half the pool liquidity on the quote side. A missing held bar or lost liquidity writes off the position. The last close liquidates remaining positions after costs.
 
 The report includes standalone chain replays of the same signals. Sharpe uses daily net returns, zero carry and a 365-day year. A constant series has no Sharpe. Drawdown uses minute closing liquidation values. Top share divides the largest chain-token net contribution by total net profit.
