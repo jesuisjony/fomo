@@ -4,7 +4,7 @@
 
 | Hypothesis | Status | Train 60s | Test 60s | Test 5m | Trades | Top share | Drawdown | Gate | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [H1 Post-graduation pullback](https://github.com/jesuisjony/fomo/issues/41) | Pending | | | | | | | | |
+| [H1 Post-graduation pullback](https://github.com/jesuisjony/fomo/issues/41) | Blocked | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h1.md) |
 | [H2 Volume breakout](https://github.com/jesuisjony/fomo/issues/42) | Pending | | | | | | | | |
 | [H3 Panic reversal](https://github.com/jesuisjony/fomo/issues/43) | Pending | | | | | | | | |
 | [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Pending | | | | | | | | |
