@@ -7,7 +7,9 @@
 | [H1 Post-graduation pullback](https://github.com/jesuisjony/fomo/issues/41) | Blocked | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h1.md) |
 | [H2 Volume breakout](https://github.com/jesuisjony/fomo/issues/42) | Scored with volume proxy | -13.49% | -1.67% | -2.35% | 1 | Undefined | 3.98% | FAIL | [Results and replay](h2.md) |
 | [H3 Panic reversal](https://github.com/jesuisjony/fomo/issues/43) | Scored with volume proxy | 0.00% | -4.05% | -3.96% | 1 | Undefined | 4.63% | FAIL | [Results and replay](h3.md) |
-| [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Pending | | | | | | | | |
+| [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Missing activity archive | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h4.md) |
+
+**No promotion.** H1 lacks historical coverage. H2 and H3 missed the return and trade count gates. H4 lacks historical activity by participant. No hypothesis cleared every check. The [paper runner](h4.md#forward-paper-tracking) stays idle.
 
 All three net returns must exceed zero. The held-out 60s run needs at least 20 closed trades, a top token share below 50%, and drawdown at most 25%. Link each result to its script, dataset digest, source, retrieval time, and full report. Explain every failed check before moving on.
 
