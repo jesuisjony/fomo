@@ -41,7 +41,33 @@ def promotion(train, test, sensitivity):
     return {"checks": checks, "passed": all(checks.values())}
 
 
+def replay_window(sample, left, right, make_strategy, *, adverse=False):
+    on_close = make_strategy()
+    signals = [
+        (t + 60, chain, token, enter)
+        for t, minute in groupby(sample, key=lambda b: b.time)
+        for chain, token, enter in on_close(tuple(minute))
+    ]
+    reports = {}
+    for delay in (60, 300):
+        result = metrics(simulate(sample, signals, left, right, delay, adverse=adverse))
+        result["chains"] = {
+            chain: metrics(simulate(
+                [b for b in sample if b.chain == chain],
+                [s for s in signals if s[1] == chain], left, right, delay, adverse=adverse,
+            ))
+            for chain in ("solana", "base")
+        }
+        reports[delay] = result
+    return reports
+
+
 def evaluate(bars, start, end, fit, *, adverse=False):
+    report, _ = evaluate_frozen(bars, start, end, fit, adverse=adverse)
+    return report
+
+
+def evaluate_frozen(bars, start, end, fit, *, adverse=False):
     if start % 60 or end % 60 or not 60 * DAY <= end - start <= 90 * DAY:
         raise ValueError("Expected a minute-aligned window of 60 to 90 days")
     split = start + ((end - start) // 120) * 60
@@ -52,24 +78,9 @@ def evaluate(bars, start, end, fit, *, adverse=False):
     if not train or not test:
         raise ValueError("Both halves require data")
     make_strategy = fit(train)
-    reports = {}
-    for label, sample, left, right in (("train", train, start, split), ("test", test, split, end)):
-        on_close = make_strategy()
-        signals = [
-            (t + 60, chain, token, enter)
-            for t, minute in groupby(sample, key=lambda b: b.time)
-            for chain, token, enter in on_close(tuple(minute))
-        ]
-        reports[label] = {}
-        for delay in (60, 300):
-            result = metrics(simulate(sample, signals, left, right, delay, adverse=adverse))
-            result["chains"] = {
-                chain: metrics(simulate(
-                    [b for b in sample if b.chain == chain],
-                    [s for s in signals if s[1] == chain], left, right, delay, adverse=adverse,
-                ))
-                for chain in ("solana", "base")
-            }
-            reports[label][delay] = result
-    return dict(reports, **promotion(reports["train"][60], reports["test"][60],
-                                     reports["test"][300]))
+    reports = {
+        "train": replay_window(train, start, split, make_strategy, adverse=adverse),
+        "test": replay_window(test, split, end, make_strategy, adverse=adverse),
+    }
+    decision = promotion(reports["train"][60], reports["test"][60], reports["test"][300])
+    return dict(reports, **decision), make_strategy

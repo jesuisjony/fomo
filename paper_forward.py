@@ -10,6 +10,25 @@ from statistics import median
 
 from paper_audit import compare
 from paper_replay import history
+from strategies.gate import evaluate_frozen, replay_window
+
+
+def sprint_forward(candidates, start, cutoff, end):
+    for name in ("H1", "H2", "H3", "H4"):
+        if name not in candidates:
+            continue
+        bars, fit = candidates[name]
+        adverse = name == "H3"
+        report, frozen = evaluate_frozen(bars, start, cutoff, fit, adverse=adverse)
+        if not report["passed"]:
+            continue
+        forward = sorted((b for b in bars if cutoff <= b.time < end),
+                         key=lambda b: (b.time, b.chain, b.token))
+        if not forward:
+            raise ValueError("Missing forward history")
+        results = replay_window(forward, cutoff, end, frozen, adverse=adverse)
+        return dict(hypothesis=name, gate=report, forward=results)
+    return None
 
 
 def stress(root):
