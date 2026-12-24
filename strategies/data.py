@@ -4,12 +4,24 @@ import math
 import time
 from bisect import bisect_right
 from dataclasses import dataclass
+from decimal import Decimal
 from http.client import HTTPException
 from pathlib import Path
 from typing import Mapping
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 SOURCE = "https://api.geckoterminal.com/api/v2/networks"
+
+
+@dataclass(frozen=True)
+class VolumeProxy:
+    unit: float
+    hourly_reference: bool = False
+
+    def __post_init__(self):
+        if not math.isfinite(self.unit) or self.unit <= 0:
+            raise ValueError("Invalid normalization factor")
 
 
 @dataclass(frozen=True)
@@ -19,7 +31,15 @@ class Pool:
     address: str
     fee_bps: float
     gas_bps: float
-    liquidity: Mapping[int, float]
+    liquidity: Mapping[int, float] | VolumeProxy
+
+    def metadata(self):
+        record = dict(chain=self.chain, token=self.token, url=_url(self.chain, self.address),
+                      fee_bps=self.fee_bps, gas_bps=self.gas_bps)
+        if isinstance(self.liquidity, VolumeProxy):
+            record["volume_unit"] = self.liquidity.unit
+            record["hourly_reference"] = self.liquidity.hourly_reference
+        return record
 
 
 @dataclass(frozen=True)
@@ -58,13 +78,22 @@ def snapshot(chain, address, unit):
 
 
 def _rows(pool, start, end):
-    url = _url(pool.chain, pool.address) + "/ohlcv/minute?aggregate=1&limit=1000&token=base"
-    observations = sorted(pool.liquidity)
+    proxy = pool.liquidity if isinstance(pool.liquidity, VolumeProxy) else None
+    interval = "hour" if proxy and proxy.hourly_reference else "minute"
+    url = _url(pool.chain, pool.address) + f"/ohlcv/{interval}?aggregate=1&limit=1000&token=base"
+    observations = [] if proxy else sorted(pool.liquidity)
     cursor = end
     rows = {}
     while cursor > start:
         time.sleep(2.1)
-        page = _attributes(f"{url}&before_timestamp={cursor - 1}")["ohlcv_list"]
+        request = f"{url}&before_timestamp={cursor - 1}"
+        try:
+            page = _attributes(request)["ohlcv_list"]
+        except HTTPError as error:
+            if error.code != 429:
+                raise
+            time.sleep(61)
+            page = _attributes(request)["ohlcv_list"]
         if not isinstance(page, list):
             raise ValueError("Invalid OHLCV page")
         if not page:
@@ -74,10 +103,12 @@ def _rows(pool, start, end):
                 raise ValueError("Invalid candle time")
             if timestamp < start:
                 continue
-            index = bisect_right(observations, timestamp) - 1
-            if index < 0:
-                raise ValueError("Missing historical liquidity")
-            liquidity = pool.liquidity[observations[index]]
+            liquidity = 0
+            if not proxy:
+                index = bisect_right(observations, timestamp) - 1
+                if index < 0:
+                    raise ValueError("Missing historical liquidity")
+                liquidity = pool.liquidity[observations[index]]
             values = opening, high, low, close, volume, liquidity
             if not all(map(math.isfinite, values)) or min(values) < 0:
                 raise ValueError("Invalid market data")
@@ -87,7 +118,24 @@ def _rows(pool, start, end):
         cursor = min(row[0] for row in page)
     if not rows:
         raise ValueError("No candles")
+    if proxy:
+        if proxy.hourly_reference:
+            return [[t + 3540, *rows[t]] for t in sorted(rows)]
+        return _volume_rows(rows, end, proxy.unit)
     return [[t, *rows[t]] for t in sorted(rows)]
+
+
+def _volume_rows(rows, end, unit):
+    result = []
+    trailing = Decimal(0)
+    close = 0
+    for t in range(min(rows), end, 60):
+        opening, high, low, close, volume, _ = rows.get(t, (close, close, close, close, 0, 0))
+        result.append([t, opening, high, low, close, volume, float(trailing) / unit])
+        trailing += Decimal(str(volume))
+        if len(result) > 1440:
+            trailing -= Decimal(str(result[-1441][5]))
+    return result
 
 
 def fetch(pools, start, end, cache=None):
@@ -108,8 +156,7 @@ def fetch(pools, start, end, cache=None):
         addresses.add(address)
         if not all(0 <= rate < 10000 for rate in (pool.fee_bps, pool.gas_bps)):
             raise ValueError("Invalid costs")
-        record = dict(chain=pool.chain, token=pool.token, url=_url(pool.chain, pool.address),
-                      fee_bps=pool.fee_bps, gas_bps=pool.gas_bps)
+        record = pool.metadata()
         try:
             record["rows"] = _rows(pool, start, end)
         except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
