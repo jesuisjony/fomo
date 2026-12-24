@@ -1,0 +1,139 @@
+import hashlib
+import json
+import math
+import time
+from bisect import bisect_right
+from dataclasses import dataclass
+from http.client import HTTPException
+from pathlib import Path
+from typing import Mapping
+from urllib.request import urlopen
+
+SOURCE = "https://api.geckoterminal.com/api/v2/networks"
+
+
+@dataclass(frozen=True)
+class Pool:
+    chain: str
+    token: str
+    address: str
+    fee_bps: float
+    gas_bps: float
+    liquidity: Mapping[int, float]
+
+
+@dataclass(frozen=True)
+class Bar:
+    chain: str
+    token: str
+    time: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    liquidity: float
+    fee_bps: float
+    gas_bps: float
+
+
+def _url(chain, address):
+    if chain not in ("solana", "base") or not address.isalnum():
+        raise ValueError("Invalid pool")
+    return f"{SOURCE}/{chain}/pools/{address}"
+
+
+def _attributes(url):
+    with urlopen(url, timeout=30) as response:
+        return json.load(response)["data"]["attributes"]
+
+
+def snapshot(chain, address, unit):
+    if not math.isfinite(unit) or unit <= 0:
+        raise ValueError("Invalid normalization factor")
+    reserve = float(_attributes(_url(chain, address))["reserve_in_usd"])
+    if not math.isfinite(reserve) or reserve < 0:
+        raise ValueError("Invalid reserve")
+    return math.ceil(time.time()), reserve / unit
+
+
+def _rows(pool, start, end):
+    url = _url(pool.chain, pool.address) + "/ohlcv/minute?aggregate=1&limit=1000&token=base"
+    observations = sorted(pool.liquidity)
+    cursor = end
+    rows = {}
+    while cursor > start:
+        time.sleep(2.1)
+        page = _attributes(f"{url}&before_timestamp={cursor - 1}")["ohlcv_list"]
+        if not isinstance(page, list):
+            raise ValueError("Invalid OHLCV page")
+        if not page:
+            break
+        for timestamp, opening, high, low, close, volume in page:
+            if type(timestamp) is not int or timestamp % 60 or timestamp >= cursor or timestamp in rows:
+                raise ValueError("Invalid candle time")
+            if timestamp < start:
+                continue
+            index = bisect_right(observations, timestamp) - 1
+            if index < 0:
+                raise ValueError("Missing historical liquidity")
+            liquidity = pool.liquidity[observations[index]]
+            values = opening, high, low, close, volume, liquidity
+            if not all(map(math.isfinite, values)) or min(values) < 0:
+                raise ValueError("Invalid market data")
+            if not low <= min(opening, close) <= max(opening, close) <= high:
+                raise ValueError("Invalid price range")
+            rows[timestamp] = values
+        cursor = min(row[0] for row in page)
+    if not rows:
+        raise ValueError("No candles")
+    return [[t, *rows[t]] for t in sorted(rows)]
+
+
+def fetch(pools, start, end, cache=None):
+    folder = Path(cache or Path.home() / ".cache" / "fomo").resolve()
+    if folder.is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("Choose a cache outside the checkout")
+    if start >= end or start % 60 or end % 60 or end > time.time():
+        raise ValueError("Expected a closed minute window")
+    records = []
+    seen = set()
+    addresses = set()
+    for pool in pools:
+        key = pool.chain, pool.token
+        address = pool.chain, pool.address.lower() if pool.chain == "base" else pool.address
+        if not pool.token or key in seen or address in addresses:
+            raise ValueError("Expected one pool per chain and token")
+        seen.add(key)
+        addresses.add(address)
+        if not all(0 <= rate < 10000 for rate in (pool.fee_bps, pool.gas_bps)):
+            raise ValueError("Invalid costs")
+        record = dict(chain=pool.chain, token=pool.token, url=_url(pool.chain, pool.address),
+                      fee_bps=pool.fee_bps, gas_bps=pool.gas_bps)
+        try:
+            record["rows"] = _rows(pool, start, end)
+        except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
+            record["unavailable"] = f"{type(error).__name__}: {error}"
+        records.append(record)
+    if not records:
+        raise ValueError("Empty cohort")
+    dataset = dict(source=SOURCE, fetched_at=int(time.time()), start=start, end=end, pools=records)
+    payload = json.dumps(dataset, allow_nan=False, separators=(",", ":")).encode()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / (hashlib.sha256(payload).hexdigest() + ".json")
+    path.write_bytes(payload)
+    return path
+
+
+def load(path):
+    path = Path(path)
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != path.stem:
+        raise ValueError("Dataset checksum mismatch")
+    bars = []
+    for pool in json.loads(payload)["pools"]:
+        if "unavailable" in pool:
+            raise ValueError(f"Incomplete cohort: {pool['unavailable']}")
+        bars.extend(Bar(pool["chain"], pool["token"], *row, pool["fee_bps"], pool["gas_bps"])
+                    for row in pool["rows"])
+    return tuple(sorted(bars, key=lambda bar: (bar.time, bar.chain, bar.token)))
