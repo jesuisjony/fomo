@@ -31,7 +31,7 @@ def _swap(value: float, bar: Bar) -> float:
 
 
 def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
-             start: int, end: int, delay: int) -> Result:
+             start: int, end: int, delay: int, *, adverse=False) -> Result:
     if start >= end or delay < 0 or any(t % MINUTE for t in (start, end, delay)):
         raise ValueError("Expected an increasing minute window and nonnegative minute delay")
 
@@ -46,6 +46,10 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
     orders = {}
     for close, chain, token, enter in signals:
         if (close - MINUTE, chain, token) in prices and close + delay < end:
+            if adverse and enter:
+                pending = (prices.get((t, chain, token)) for t in range(close, close + delay, MINUTE))
+                if any(b is None or min(b.open, b.close, b.liquidity) <= 0 for b in pending):
+                    continue
             orders.setdefault(close + delay, set()).add((enter, chain, token))
 
     cash = peak = 1.0
@@ -74,15 +78,18 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
                 if key in positions or len(positions) == SLOTS or cash <= 0:
                     continue
                 basis = cash / (SLOTS - len(positions))
-                positions[key] = Position(basis, _swap(basis, bar) / bar.open)
+                price = bar.high if adverse else bar.open
+                positions[key] = Position(basis, _swap(basis, bar) / price)
                 cash -= basis
             elif key in positions:
-                liquidate(key, _swap(positions[key].quantity * bar.open, bar))
+                price = bar.low if adverse else bar.open
+                liquidate(key, _swap(positions[key].quantity * price, bar))
 
         equity = cash
         for key, position in list(positions.items()):
             bar = prices[time, *key]
-            proceeds = _swap(position.quantity * bar.close, bar)
+            price = bar.low if adverse and time + MINUTE == end else bar.close
+            proceeds = _swap(position.quantity * price, bar)
             equity += proceeds
             if time + MINUTE == end or proceeds == 0:
                 liquidate(key, proceeds)

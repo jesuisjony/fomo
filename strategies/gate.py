@@ -41,7 +41,7 @@ def promotion(train, test, sensitivity):
     return {"checks": checks, "passed": all(checks.values())}
 
 
-def evaluate(bars, start, end, fit):
+def evaluate(bars, start, end, fit, *, adverse=False):
     if start % 60 or end % 60 or not 60 * DAY <= end - start <= 90 * DAY:
         raise ValueError("Expected a minute-aligned window of 60 to 90 days")
     split = start + ((end - start) // 120) * 60
@@ -62,11 +62,11 @@ def evaluate(bars, start, end, fit):
         ]
         reports[label] = {}
         for delay in (60, 300):
-            result = metrics(simulate(sample, signals, left, right, delay))
+            result = metrics(simulate(sample, signals, left, right, delay, adverse=adverse))
             result["chains"] = {
                 chain: metrics(simulate(
                     [b for b in sample if b.chain == chain],
-                    [s for s in signals if s[1] == chain], left, right, delay,
+                    [s for s in signals if s[1] == chain], left, right, delay, adverse=adverse,
                 ))
                 for chain in ("solana", "base")
             }
