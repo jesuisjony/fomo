@@ -9,6 +9,7 @@ python3 -I test_pull_shadow.py
 python3 -I test_paper_ledger.py
 python3 -m unittest test_paper_replay
 python3 -m unittest test_paper_forward
+python3 -m unittest test_data test_engine test_gate
 python3 -I test_intent.py
 python3 -I test_spot.py
 python3 -I test_mcp_outcomes.py
