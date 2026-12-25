@@ -68,10 +68,13 @@ def _attributes(url):
         return json.load(response)["data"]["attributes"]
 
 
-def snapshot(chain, address, unit):
+def snapshot(chain, address, unit, *, attributes=None):
     if not math.isfinite(unit) or unit <= 0:
         raise ValueError("Invalid normalization factor")
-    reserve = float(_attributes(_url(chain, address))["reserve_in_usd"])
+    url = _url(chain, address)
+    if attributes is None:
+        attributes = _attributes(url)
+    reserve = float(attributes["reserve_in_usd"])
     if not math.isfinite(reserve) or reserve < 0:
         raise ValueError("Invalid reserve")
     return math.ceil(time.time()), reserve / unit
