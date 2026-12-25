@@ -1,0 +1,12 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=UTC
+
+WORKDIR /app
+COPY strategies ./strategies
+COPY scripts/collect_memecoin_archive.sh ./scripts/collect_memecoin_archive.sh
+COPY deploy/collector.sh /usr/local/bin/fomo-collector
+RUN chmod 0755 /usr/local/bin/fomo-collector scripts/collect_memecoin_archive.sh && mkdir -p /data
+
+ENV FOMO_ARCHIVE_DIR=/data/archives
+CMD ["fomo-collector"]
