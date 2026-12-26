@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Mapping
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 SOURCE = "https://api.geckoterminal.com/api/v2/networks"
@@ -80,7 +81,56 @@ def snapshot(chain, address, unit, *, attributes=None):
     return math.ceil(time.time()), reserve / unit
 
 
-def _rows(pool, start, end):
+def _publish(path, payload):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+        pending.write(payload)
+    Path(pending.name).replace(path)
+
+
+def _download(request):
+    time.sleep(2.1)
+    for attempt in range(4):
+        try:
+            return _attributes(request)["ohlcv_list"]
+        except HTTPError as error:
+            if error.code != 429 or attempt == 3:
+                raise
+            delay = (error.headers or {}).get("Retry-After", "")
+            time.sleep(max(61 * 2 ** attempt, int(delay) if delay.isdecimal() else 0))
+        except (TimeoutError, URLError, ConnectionError):
+            if attempt == 3:
+                raise
+            time.sleep(3 * 2 ** attempt)
+
+
+def _page(folder, request, cursor):
+    path = folder / (hashlib.sha256(request.encode()).hexdigest() + ".page")
+    if path.exists():
+        digest, _, payload = path.read_bytes().partition(b"\n")
+        if digest == hashlib.sha256(request.encode() + payload).hexdigest().encode():
+            entry = json.loads(payload)
+            return entry["rows"], entry["fetched_at"]
+    rows = _download(request)
+    if not isinstance(rows, list):
+        raise ValueError("Invalid OHLCV page")
+    times = set()
+    for timestamp, opening, high, low, close, volume in rows:
+        if type(timestamp) is not int or timestamp % 60 or timestamp >= cursor or timestamp in times:
+            raise ValueError("Invalid candle time")
+        times.add(timestamp)
+        values = opening, high, low, close, volume
+        if not all(map(math.isfinite, values)) or min(values) < 0:
+            raise ValueError("Invalid market data")
+        if not low <= min(opening, close) <= max(opening, close) <= high:
+            raise ValueError("Invalid price range")
+    fetched_at = int(time.time())
+    payload = json.dumps(dict(rows=rows, fetched_at=fetched_at), allow_nan=False).encode()
+    digest = hashlib.sha256(request.encode() + payload).hexdigest().encode()
+    _publish(path, digest + b"\n" + payload)
+    return rows, fetched_at
+
+
+def _rows(pool, start, end, folder, record):
     proxy = pool.liquidity if isinstance(pool.liquidity, VolumeProxy) else None
     interval = "hour" if proxy and proxy.hourly_reference else "minute"
     url = _url(pool.chain, pool.address) + f"/ohlcv/{interval}?aggregate=1&limit=1000&token=base"
@@ -88,22 +138,11 @@ def _rows(pool, start, end):
     cursor = end
     rows = {}
     while cursor > start:
-        time.sleep(2.1)
-        request = f"{url}&before_timestamp={cursor - 1}"
-        try:
-            page = _attributes(request)["ohlcv_list"]
-        except HTTPError as error:
-            if error.code != 429:
-                raise
-            time.sleep(61)
-            page = _attributes(request)["ohlcv_list"]
-        if not isinstance(page, list):
-            raise ValueError("Invalid OHLCV page")
+        page, fetched_at = _page(folder, f"{url}&before_timestamp={cursor - 1}", cursor)
+        record["fetched_at"] = max(record.get("fetched_at", 0), fetched_at)
         if not page:
             break
         for timestamp, opening, high, low, close, volume in page:
-            if type(timestamp) is not int or timestamp % 60 or timestamp >= cursor or timestamp in rows:
-                raise ValueError("Invalid candle time")
             if timestamp < start:
                 continue
             liquidity = 0
@@ -112,13 +151,12 @@ def _rows(pool, start, end):
                 if index < 0:
                     raise ValueError("Missing historical liquidity")
                 liquidity = pool.liquidity[observations[index]]
-            values = opening, high, low, close, volume, liquidity
-            if not all(map(math.isfinite, values)) or min(values) < 0:
-                raise ValueError("Invalid market data")
-            if not low <= min(opening, close) <= max(opening, close) <= high:
-                raise ValueError("Invalid price range")
-            rows[timestamp] = values
+                if not math.isfinite(liquidity) or liquidity < 0:
+                    raise ValueError("Invalid liquidity")
+            rows[timestamp] = opening, high, low, close, volume, liquidity
         cursor = min(row[0] for row in page)
+    if interval == "minute":
+        record["missing_minutes"] = (end - start) // 60 - len(rows)
     if not rows:
         raise ValueError("No candles")
     if proxy:
@@ -147,6 +185,9 @@ def fetch(pools, start, end, cache=None):
         raise ValueError("Choose a cache outside the checkout")
     if start >= end or start % 60 or end % 60 or end > time.time():
         raise ValueError("Expected a closed minute window")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pages = folder / "pages"
+    pages.mkdir(mode=0o700, parents=True, exist_ok=True)
     records = []
     seen = set()
     addresses = set()
@@ -161,18 +202,33 @@ def fetch(pools, start, end, cache=None):
             raise ValueError("Invalid costs")
         record = pool.metadata()
         try:
-            record["rows"] = _rows(pool, start, end)
+            record["rows"] = _rows(pool, start, end, pages, record)
         except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
             record["unavailable"] = f"{type(error).__name__}: {error}"
         records.append(record)
     if not records:
         raise ValueError("Empty cohort")
-    dataset = dict(source=SOURCE, fetched_at=int(time.time()), start=start, end=end, pools=records)
+    fetched_at = max(record.get("fetched_at", 0) for record in records) or None
+    dataset = dict(source=SOURCE, fetched_at=fetched_at, start=start, end=end, pools=records)
     payload = json.dumps(dataset, allow_nan=False, separators=(",", ":")).encode()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / (hashlib.sha256(payload).hexdigest() + ".json")
-    path.write_bytes(payload)
+    _publish(path, payload)
     return path
+
+
+def fetch_manifest(path, expected_sha256, cache=None):
+    path = Path(path).resolve()
+    if path.is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("Choose a manifest outside the checkout")
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != expected_sha256:
+        raise ValueError("Manifest checksum mismatch")
+    manifest = json.loads(payload)
+    pools = []
+    for row in manifest["pools"]:
+        proxy = VolumeProxy(row.pop("volume_unit"))
+        pools.append(Pool(**row, liquidity=proxy))
+    return fetch(pools, manifest["start"], manifest["end"], cache)
 
 
 def load(path):
