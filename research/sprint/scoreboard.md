@@ -1,5 +1,7 @@
 # Memecoin sprint scoreboard
 
+[Round 2 universe and minute coverage](universe_round2.md) records the frozen sample for the next replay.
+
 [Shared evaluation #40](https://github.com/jesuisjony/fomo/issues/40) defines the gate. Each hypothesis owns its trading rules and market evidence.
 
 | Hypothesis | Status | Train 60s | Test 60s | Test 5m | Trades | Top share | Drawdown | Gate | Evidence |
