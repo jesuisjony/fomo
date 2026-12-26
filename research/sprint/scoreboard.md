@@ -1,6 +1,28 @@
 # Memecoin sprint scoreboard
 
-[Round 2 universe and minute coverage](universe_round2.md) records the frozen sample for the next replay.
+## Round 2
+
+**No paper promotion.** All three strategies lost on the [32-pool holdout](universe_round2.md) at both delays. The paper runner stays idle.
+
+| Strategy | Train 60s | Test 60s | Test 5m | Trades | Top share | Drawdown | Gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| [H2](h2.md) | -42.00% | -42.34% | -41.65% | 21 | N/A | 46.87% | FAIL |
+| [H3](h3.md) | 0.00% | -8.88% | -8.55% | 2 | N/A | 9.87% | FAIL |
+| [H5](h5.md) | -50.42% | -46.09% | -47.92% | 150 | N/A | 52.03% | FAIL |
+
+The [gate](../../strategies/gate.py) requires three strictly positive returns. All three strategies failed each return check. H3 had no training trades, so its training return was zero. Each held-out portfolio lost money, leaving top-token profit share undefined. None passed the below-50% concentration check.
+
+At 60s, H2 and H5 cleared the 20-trade minimum but exceeded the 25% drawdown cap. H3 passed drawdown but closed only two trades. For Round 3, test whether requiring recent observed swaps reduces losses on stale quotes. Freeze that rule before collecting a new holdout.
+
+## Round 2 replay
+
+Run `python3 -m research.sprint.round2` with the private [pool snapshot](universe_round2.md) in `~/.cache/fomo/round2/` and the hourly snapshot under `refs/` there. The [script](round2.py) pins both files by SHA-256. GeckoTerminal supplied the same Orca SOL and Uniswap v3 WETH reference pairs as Round 1. The hourly download finished December 26, 2026 at 17:20:51 UTC. Each pair has all 1,440 closes. Reference bars become visible at hour close.
+
+The 60 days start October 27, 2026 UTC and end before December 26. Training ends when the holdout starts on November 26. Each half starts flat with fresh signal histories. The gate fits once on training bars. It replays the same signals at both delays with three equal slots, pool fees, overhead and impact based on prior daily volume. H3 keeps adverse fills. H2 and H5 use delayed opens.
+
+The combined portfolio decides promotion. Chain rows replay that chain's signals separately. H5 ranks globally before the split by chain. N/A means undefined. Sparse candles and retrospective selection limit what this sample can establish.
+
+## Round 1
 
 [Shared evaluation #40](https://github.com/jesuisjony/fomo/issues/40) defines the gate. Each hypothesis owns its trading rules and market evidence.
 
