@@ -16,7 +16,8 @@ class ReplayTest(unittest.TestCase):
         for start in (0, 30 * DAY):
             for chain in ("solana", "base"):
                 label = chain + str(start)
-                pools.append(Pool(chain, label, label, 30, 1, {start: 100, start + DAY + 600: 0}))
+                pools.append(Pool(chain, label, label, 30, 1, {start: 100, start + DAY + 600: 0},
+                                  verified_dead=(start + DAY + 600,)))
                 rows.append([[start + 21 * 3600 + i * 60, *([price] * 4), 1, 100 if i < 190 else 0]
                              for i, price in enumerate([100] * 60 + [50] * 60 + [60] * 71)])
         cohort = dict(start=0, end=60 * DAY, pools=[

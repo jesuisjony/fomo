@@ -33,6 +33,7 @@ class Pool:
     fee_bps: float
     gas_bps: float
     liquidity: Mapping[int, float] | VolumeProxy
+    verified_dead: tuple[int, ...] = ()
 
     def metadata(self):
         record = dict(chain=self.chain, token=self.token, url=_url(self.chain, self.address),
@@ -56,6 +57,14 @@ class Bar:
     liquidity: float
     fee_bps: float
     gas_bps: float
+    source: str = "observed"
+
+    @property
+    def supported(self):
+        prices = (self.open, self.high, self.low, self.close, self.volume, self.liquidity)
+        return (self.source == "observed" and all(math.isfinite(v) and v > 0 for v in prices)
+                and self.low <= min(self.open, self.close) <= max(self.open, self.close) <= self.high
+                and all(0 <= v < 10000 for v in (self.fee_bps, self.gas_bps)))
 
 
 def _url(chain, address):
@@ -162,6 +171,7 @@ def _rows(pool, start, end, folder, record):
     if proxy:
         if proxy.hourly_reference:
             return [[t + 3540, *rows[t]] for t in sorted(rows)]
+        record["padded"] = [t for t in range(min(rows), end, 60) if t not in rows]
         return _volume_rows(rows, end, proxy.unit)
     return [[t, *rows[t]] for t in sorted(rows)]
 
@@ -203,6 +213,12 @@ def fetch(pools, start, end, cache=None):
         record = pool.metadata()
         try:
             record["rows"] = _rows(pool, start, end, pages, record)
+            if pool.verified_dead:
+                if isinstance(pool.liquidity, VolumeProxy) or any(
+                    pool.liquidity.get(t) != 0 for t in pool.verified_dead
+                ):
+                    raise ValueError("Death requires independent zero depth")
+                record["verified_dead"] = pool.verified_dead
         except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
             record["unavailable"] = f"{type(error).__name__}: {error}"
         records.append(record)
@@ -240,6 +256,17 @@ def load(path):
     for pool in json.loads(payload)["pools"]:
         if "unavailable" in pool:
             raise ValueError(f"Incomplete cohort: {pool['unavailable']}")
-        bars.extend(Bar(pool["chain"], pool["token"], *row, pool["fee_bps"], pool["gas_bps"])
-                    for row in pool["rows"])
+        padded = set(pool.get("padded", ()))
+        zero = set(pool.get("verified_dead", ()))
+        for row in pool["rows"]:
+            source = "observed"
+            if pool.get("hourly_reference"):
+                source = "reference"
+            elif row[0] in padded:
+                source = "padded"
+            elif "volume_unit" in pool and "padded" not in pool and not row[5]:
+                source = "unknown"
+            elif "volume_unit" not in pool and row[0] in zero and row[6] == 0:
+                source = "dead"
+            bars.append(Bar(pool["chain"], pool["token"], *row, pool["fee_bps"], pool["gas_bps"], source))
     return tuple(sorted(bars, key=lambda bar: (bar.time, bar.chain, bar.token)))

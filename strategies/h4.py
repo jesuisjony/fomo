@@ -17,6 +17,8 @@ class Event:
     token: str
     label: str
     buy: bool
+    receipt: str | None = None
+    leg: str | None = None
 
 
 def consensus(events, close):

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from strategies.solana_history import history, swaps
+from strategies.settlement import identity
 
 
 def page(rows, cursor=None):
@@ -35,7 +36,8 @@ class HistoryTest(unittest.TestCase):
         ]
         pool = dict(program="amm", address="pool", mint="mint")
         self.assertEqual(list(swaps(pool, 100, 103)), [
-            dict(time=t, side=side, participant=hashlib.sha256(f"solana:{user}".encode()).hexdigest())
+            dict(time=t, side=side, participant=hashlib.sha256(f"solana:{user}".encode()).hexdigest(),
+                 **identity("solana", "first" if t == 100 else "last", 0 if side == "buy" else 2))
             for t in (100, 102) for side, user in (("buy", "buyer"), ("sell", "seller"))
         ])
         options = json.loads(fetch.call_args.args[0].data)["params"][1]

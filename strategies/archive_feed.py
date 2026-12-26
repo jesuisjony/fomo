@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 
 from strategies import data
+from strategies.settlement import identity
 
 
 COINS = {
@@ -38,7 +39,10 @@ def _trade(chain, row):
     if side not in ("buy", "sell"):
         raise ValueError("Invalid side")
     digest = hashlib.sha256(f"{chain}:{sender}".encode()).hexdigest()
-    return dict(time=_epoch(attrs["block_timestamp"]), side=side, participant=digest)
+    keys = {}
+    if attrs.get("tx_hash") and row.get("id"):
+        keys = identity(chain, attrs["tx_hash"], row["id"])
+    return dict(time=_epoch(attrs["block_timestamp"]), side=side, participant=digest, **keys)
 
 
 def collect(unit, get):

@@ -24,7 +24,8 @@ def run(manifest, cache=None):
         if key in profiles or not 0 < row["fee_bps"] < 10000 or not 0 < row["gas_bps"] < 10000:
             raise ValueError("Expected unique pools with positive costs")
         profiles[key] = Profile(row["graduated"], shares)
-        pools.append(data.Pool(*key, row["address"], row["fee_bps"], row["gas_bps"], liquidity))
+        pools.append(data.Pool(*key, row["address"], row["fee_bps"], row["gas_bps"], liquidity,
+                               tuple(row.get("verified_dead", ()))))
     if {p.chain for p in pools} != {"solana", "base"}:
         raise ValueError("Expected both chains")
     path = Path(cache) if cache else data.fetch(pools, start, end)
@@ -39,10 +40,13 @@ def run(manifest, cache=None):
         raise ValueError("Cache does not match the cohort")
     observations = {(p.chain, p.token): sorted(p.liquidity) for p in pools}
     ratios = {(p.chain, p.token): p.liquidity for p in pools}
+    confirmed = {(p.chain, p.token): set(p.verified_dead) for p in pools}
     coverage = set()
     split = start + (end - start) // 120 * 60
     for bar in bars:
         key = bar.chain, bar.token
+        if (bar.source == "dead") != (bar.time in confirmed[key]):
+            raise ValueError("Death evidence differs from manifest")
         times = observations[key]
         i = bisect_right(times, bar.time) - 1
         if i < 0 or ratios[key][times[i]] != bar.liquidity:

@@ -81,6 +81,8 @@ def activity(target, start, end):
             for trade in pool["trades"]:
                 event = dict(time=trade["time"], chain="solana", token=pool["token"],
                              label=trade["participant"], buy=trade["side"] == "buy")
+                if "receipt" in trade and "leg" in trade:
+                    event.update(receipt=trade["receipt"], leg=trade["leg"])
                 stream.write(separator + json.dumps(event, sort_keys=True))
                 separator = ","
         stream.write("]}\n")

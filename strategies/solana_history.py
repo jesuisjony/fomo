@@ -1,3 +1,4 @@
+from strategies.settlement import identity
 import hashlib
 import json
 import os
@@ -80,7 +81,7 @@ def discriminator(data):
 
 def swaps(pool, start, end):
     for tx in history(pool["address"], start, end):
-        for instruction in instructions(tx):
+        for index, instruction in enumerate(instructions(tx)):
             if instruction["programId"] != pool["program"]:
                 continue
             side = SIDES.get(discriminator(instruction["data"]))
@@ -89,4 +90,5 @@ def swaps(pool, start, end):
             address, user, _, mint = instruction["accounts"][:4]
             if address == pool["address"] and mint == pool["mint"]:
                 participant = hashlib.sha256(f"solana:{user}".encode()).hexdigest()
-                yield dict(time=tx["blockTime"], side=side, participant=participant)
+                keys = identity("solana", tx["transaction"]["signatures"][0], index)
+                yield dict(time=tx["blockTime"], side=side, participant=participant, **keys)

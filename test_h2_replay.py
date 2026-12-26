@@ -27,6 +27,9 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(bars[1440].liquidity, 3.5)
         self.assertEqual(bars[1441].liquidity, 0)
         self.assertEqual(bars[1442].liquidity, 100)
+        self.assertEqual(bars[1].source, "padded")
+        self.assertEqual(bars[1441].source, "observed")
+        self.assertFalse(bars[1442].supported)
 
     def test_hourly_regime_price_first_visible_at_hour_close(self):
         bars = self.fetch([[0, 1, 2, 1, 2, 7]], 3600, True)
