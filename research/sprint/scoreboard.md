@@ -13,6 +13,26 @@
 
 All three net returns must exceed zero. The held-out 60s run needs at least 20 closed trades, a top token share below 50%, and drawdown at most 25%. Link each result to its script, dataset digest, source, retrieval time, and full report. Explain every failed check before moving on.
 
+## Solana backfill pilot
+
+**H1 and H4 remain unscored.** On 2026-12-26 UTC, Helius returned two distinct PumpSwap pool creations for Pump migrations from 2026-12-25 00:00 through 00:05 UTC, exclusive. We kept both without filtering on current liquidity. Later pool deaths remain unknown. This pilot covers no legacy Raydium migrations.
+
+GeckoTerminal returned seven complete 15-minute candles and two hourly candles across the pools before 02:00 UTC. Helius returned 601 swaps in the first minute of each pool combined. The SHA-256 of the verified `SHA256SUMS` file, in four consecutive hex groups, is
+`555a38813744bbd6` `94a087eae17cae67` `2e7d893d99abec18` `d3cb93141988b21c`.
+
+The [gate](../../strategies/gate.py) requires 60 to 90 days and minute bars for delayed fills. [H1](h1.py) also requires historical reserves, holder concentration and both chains. [H4](h4.py) rejects these tokens outside its frozen H2 cohort. One minute of swaps cannot establish four-hour consensus. Neither replay produced a trade report.
+
+### Repeat the pilot
+
+Set `HELIUS_API_KEY` locally. Set `PUMP_PROGRAM` to the address from the [Pump program interface](https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump.json). For the pilot we also set `PUMP_MIGRATION_ACCOUNT` to the Pump global withdrawal authority. Only use that index over periods where the authority is known to be constant. Omitting it scans the full program history, which can require many more requests.
+
+```sh
+python3 -m strategies.backfill_solana --directory ~/.cache/fomo/backfill/pilot --start 1798156800 --end 1798157100 --until 1798164000 --swap-seconds 60
+python3 -m strategies.backfill_solana --verify ~/.cache/fomo/backfill/pilot/1798156800-1798157100-1798164000-60
+```
+
+The default scan covers the last 60 complete UTC days. Each pool gets up to seven days of candles and swaps through the observation cutoff, which defaults to the discovery end. Empty candle series indicate missing bars. Each discovery day and pool has a separate checkpoint. Repeat the same command to resume. Use a new directory if you change the program or authority. The local `activity.json` uses H4 event fields. Each pool file records the actual swap cutoff in `swap_end`.
+
 ## Reproduce the gate checks
 
 Run `python3 -m unittest test_gate`. The synthetic fixture repeats the same price move across both chains. This checks the evaluator only.
