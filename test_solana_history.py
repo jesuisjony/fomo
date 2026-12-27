@@ -58,3 +58,31 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaises(OSError) as error:
             list(history("pool", 100, 103))
         self.assertNotIn("placeholder", str(error.exception))
+
+    def test_legacy_buy_and_ambiguous_activity(self, fetch, sleep):
+        pool = dict(venue="raydium", program="ray", address="pool", mint="mint",
+                    coin_mint="native", pc_mint="mint", coin_vault="left", pc_vault="right")
+        tx = transaction("first", 100)
+        call = dict(programId="ray", data="A", accounts=["program", "pool", "buyer"])
+        tx["transaction"]["message"] = dict(accountKeys=[dict(pubkey=k) for k in ("left", "right")],
+                                             instructions=[call])
+
+        def balances(coin, pc):
+            return [dict(accountIndex=i, mint=mint, uiTokenAmount=dict(uiAmountString=value))
+                    for i, (mint, value) in enumerate([("native", coin), ("mint", pc)])]
+
+        tx["meta"].update(preTokenBalances=balances("1", "2"), postTokenBalances=balances("2", "1"))
+        fetch.return_value = page([tx])
+        reserves = []
+        trades = list(swaps(pool, 100, 101, reserves))
+        self.assertEqual(reserves, [dict(time=100, coin="2", pc="1")])
+        self.assertEqual(trades, [dict(time=100, side="buy",
+                                       participant=hashlib.sha256(b"solana:buyer").hexdigest())])
+        for opcode in ("C", "H", "J"):
+            call["data"] = opcode
+            fetch.return_value = page([tx])
+            self.assertEqual(list(swaps(pool, 100, 101)), trades)
+        tx["transaction"]["message"]["instructions"].append(call)
+        fetch.return_value = page([tx])
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            list(swaps(pool, 100, 101))
