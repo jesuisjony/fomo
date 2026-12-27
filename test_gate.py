@@ -1,9 +1,9 @@
-from dataclasses import replace
-from test_engine import candle
 import unittest
+from dataclasses import replace
 
 from strategies.data import Bar
 from strategies.gate import DAY, evaluate, promotion, replay_window
+from test_engine import candle
 
 
 class GateTests(unittest.TestCase):
@@ -64,7 +64,6 @@ class GateTests(unittest.TestCase):
 
 class SparseReplayTests(unittest.TestCase):
     def replay(self, bars, signals):
-
         def on_close(minute):
             time = minute[0].time
             return [("base", "A", signals[time])] if time in signals else []
@@ -72,7 +71,6 @@ class SparseReplayTests(unittest.TestCase):
         return replay_window(bars, 0, 300, lambda: on_close)[60]
 
     def test_padding_cannot_fill_a_delayed_buy(self):
-
         bars = [candle(i) for i in range(5)]
         bars[2] = replace(bars[2], volume=0)
         report = self.replay(bars, {0: True})
@@ -82,7 +80,6 @@ class SparseReplayTests(unittest.TestCase):
         self.assertEqual(report["audit"]["cancellations"], 1)
 
     def test_missing_exit_is_neither_a_loss_nor_a_mark(self):
-
         report = self.replay([candle(i) for i in range(4)], {0: True, 120: False})
         self.assertEqual(report["trades"], 0)
         audit = report["audit"]
@@ -93,7 +90,6 @@ class SparseReplayTests(unittest.TestCase):
         self.assertEqual(audit["exit_coverage"], 0)
 
     def test_terminal_mark_and_confirmed_loss(self):
-
         bars = [candle(i) for i in range(5)]
         mark = self.replay(bars, {0: True})
         self.assertEqual(mark["trades"], 0)
