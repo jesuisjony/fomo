@@ -37,6 +37,33 @@ The combined portfolio decides promotion. Chain rows replay that chain's signals
 
 All three net returns must exceed zero. The held-out 60s run needs at least 20 closed trades, a top token share below 50%, and drawdown at most 25%. Link each result to its script, dataset digest, source, retrieval time, and full report. Explain every failed check before moving on.
 
+## Retrospective Solana coverage
+
+**H1 and H4 remain unscored.** The frozen gate and replay rules are unchanged. Neither hypothesis qualifies for promotion.
+
+The Helius discovery archive covers 2026-10-28 00:00 UTC through 2026-12-27 00:00 UTC, exclusive. All 60 daily files contain records within their bounds. We found 50,133 distinct PumpSwap pools and zero matching legacy Raydium creations. The verified discovery manifest SHA-256 is
+`b2e1d24020a95549` `4c6814c7b05cfbef` `3f347cf2c2205d85` `68edf41b2cb71fe2`.
+
+Discovery counts successful migrations by pool address, regardless of later activity. It checks PumpSwap pool creation and legacy Raydium AMM initialization by the configured authority. The scan assumes the migration index stayed constant. A creation record cannot establish pool death. Missing candles can mean missing provider coverage. We cannot count dead pools without subsequent withdrawal and liquidity history.
+
+The updated PumpSwap pilot covers the same two pools and UTC bounds as the original pilot below. It returned 41 complete minute candles and 1,507 paired post-transaction vault balances. The balances cover only the first minute per pool. They are raw token quantities, so they do not establish normalized historical liquidity. The verified pilot manifest SHA-256 is
+`f9ae102dd529453a` `88114f1a10f4b52f` `1bd8658336786f50` `e824b07dba92852e`.
+
+- [H1](h1.md) still needs complete minute histories, normalized historical reserves and contemporaneous top-ten holder shares through the eligible first week. Pool transactions do not enumerate all holders. We also lack the matching Base graduation cohort and histories.
+- [H4](h4.md) still needs pre-vetted participant buys and sells across both halves of the frozen H2 window. None of the discovered pool addresses matched the frozen MEW or POPCAT pool. The frozen window starts and ends three days earlier. A new graduation cannot replace a frozen pool. No Base activity was collected for H4.
+
+### Repeat discovery
+
+Set the Pump variables described below. For both venues, also set `RAYDIUM_AMM_PROGRAM`, `PUMP_LEGACY_AUTHORITY` and `WRAPPED_SOL_MINT` locally. Use the [Raydium AMM program](https://github.com/raydium-io/raydium-amm) and the historical migration authority for the requested dates. Omitting all three selects PumpSwap alone.
+
+```sh
+python3 -m strategies.backfill_solana --discovery-only --start 1793145600 --end 1798329600
+python3 -m strategies.backfill_solana --verify "$ARCHIVE"
+python3 -m research.sprint.reconcile_solana "$ARCHIVE" "$H2_CACHE"
+```
+
+Set `ARCHIVE` to the window directory under the configuration-specific cache directory. Set `H2_CACHE` to the original H2 price file. The comparison uses exact pool addresses and verifies the frozen cache digest. It reports overlap only. Omit `--discovery-only` to resume observation collection from the same daily files. The `DISCOVERY` manifest covers graduations alone. Only a completed observation run writes `SHA256SUMS`.
+
 ## Solana backfill pilot
 
 **H1 and H4 remain unscored.** On 2026-12-26 UTC, Helius returned two distinct PumpSwap pool creations for Pump migrations from 2026-12-25 00:00 through 00:05 UTC, exclusive. We kept both without filtering on current liquidity. Later pool deaths remain unknown. This pilot covers no legacy Raydium migrations.
@@ -52,7 +79,7 @@ Set `HELIUS_API_KEY` locally. Set `PUMP_PROGRAM` to the address from the [Pump p
 
 ```sh
 python3 -m strategies.backfill_solana --directory ~/.cache/fomo/backfill/pilot --start 1798156800 --end 1798157100 --until 1798164000 --swap-seconds 60
-python3 -m strategies.backfill_solana --verify ~/.cache/fomo/backfill/pilot/1798156800-1798157100-1798164000-60
+python3 -m strategies.backfill_solana --verify ~/.cache/fomo/backfill/pilot/pumpswap-*/1798156800-1798157100-1798164000-60
 ```
 
 The default scan covers the last 60 complete UTC days. Each pool gets up to seven days of candles and swaps through the observation cutoff, which defaults to the discovery end. Empty candle series indicate missing bars. Each discovery day and pool has a separate checkpoint. Repeat the same command to resume. Use a new directory if you change the program or authority. The local `activity.json` uses H4 event fields. Each pool file records the actual swap cutoff in `swap_end`.

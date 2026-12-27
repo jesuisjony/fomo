@@ -39,6 +39,10 @@ def _series(pool, start, end, interval, aggregate, seconds):
     return [rows[t] for t in sorted(rows)]
 
 
+def minute_candles(pool, start, end):
+    return _series(pool, max(start, pool["created_at"]), end, "minute", 1, 60)
+
+
 def candles(pool, start, end):
     start = max(start, pool["created_at"])
     return {

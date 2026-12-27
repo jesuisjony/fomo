@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import time
+from decimal import Decimal
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -78,8 +79,48 @@ def discriminator(data):
     return (prefix + value.to_bytes((value.bit_length() + 7) // 8, "big"))[:8]
 
 
-def swaps(pool, start, end):
+def vault_balances(pool, tx, field):
+    keys = tx["transaction"]["message"]["accountKeys"]
+    balances = {keys[b["accountIndex"]]["pubkey"]: b for b in tx["meta"][field]}
+    result = {}
+    for side in ("coin", "pc"):
+        balance = balances.get(pool[side + "_vault"])
+        if balance is None:
+            return None
+        if balance["mint"] != pool[side + "_mint"]:
+            raise ValueError("Unexpected vault mint")
+        result[side] = balance["uiTokenAmount"]["uiAmountString"]
+    return result
+
+
+def raydium_swap(pool, tx, post):
+    calls = [ix for ix in instructions(tx) if ix["programId"] == pool["program"]
+             and discriminator(ix["data"])[:1] in (b"\x09", b"\x0b", b"\x10", b"\x11")
+             and ix["accounts"][1] == pool["address"]]
+    if not calls:
+        return
+    pre = vault_balances(pool, tx, "preTokenBalances")
+    if len(calls) != 1 or not pre or not post:
+        raise ValueError("Ambiguous Raydium activity")
+    token = "coin" if pool["coin_mint"] == pool["mint"] else "pc"
+    if (Decimal(pre["coin"]) - Decimal(post["coin"])) * (Decimal(pre["pc"]) - Decimal(post["pc"])) >= 0:
+        raise ValueError("Ambiguous Raydium balances")
+    side = "buy" if Decimal(post[token]) < Decimal(pre[token]) else "sell"
+    user = calls[0]["accounts"][-1]
+    participant = hashlib.sha256(f"solana:{user}".encode()).hexdigest()
+    yield dict(time=tx["blockTime"], side=side, participant=participant)
+
+
+def swaps(pool, start, end, reserves=None):
     for tx in history(pool["address"], start, end):
+        post = None
+        if "coin_vault" in pool:
+            post = vault_balances(pool, tx, "postTokenBalances")
+            if post and reserves is not None:
+                reserves.append(dict(time=tx["blockTime"], **post))
+        if pool.get("venue") == "raydium":
+            yield from raydium_swap(pool, tx, post)
+            continue
         for instruction in instructions(tx):
             if instruction["programId"] != pool["program"]:
                 continue

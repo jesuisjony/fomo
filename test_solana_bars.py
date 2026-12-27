@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from strategies.solana_bars import candles
+from strategies.solana_bars import candles, minute_candles
 
 
 POOL = dict(address="pool", mint="mint", created_at=901)
@@ -39,3 +39,9 @@ class CandleTests(unittest.TestCase):
         get.return_value = page(3600)
         with self.assertRaisesRegex(ValueError, "candle time"):
             candles(POOL, 0, 7200)
+
+    def test_only_full_minutes_since_graduation(self, get):
+        get.return_value = page(900, 960, 1020)
+        rows = minute_candles(POOL, 0, 1100)
+        self.assertEqual([r[0] for r in rows], [960, 1020])
+        self.assertIn("/minute?aggregate=1&", get.call_args.args[0])
