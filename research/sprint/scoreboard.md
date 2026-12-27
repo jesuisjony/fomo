@@ -31,15 +31,23 @@ The combined portfolio decides promotion. Chain rows replay that chain's signals
 | [H1 Post-graduation pullback](https://github.com/jesuisjony/fomo/issues/41) | Blocked | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h1.md) |
 | [H2 Volume breakout](https://github.com/jesuisjony/fomo/issues/42) | Scored with volume proxy | -13.49% | -1.67% | -2.35% | 1 | Undefined | 3.98% | FAIL | [Results and replay](h2.md) |
 | [H3 Panic reversal](https://github.com/jesuisjony/fomo/issues/43) | Scored with volume proxy | 0.00% | -4.05% | -3.96% | 1 | Undefined | 4.63% | FAIL | [Results and replay](h3.md) |
-| [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Missing activity archive | N/A | N/A | N/A | N/A | N/A | N/A | Unscored | [Coverage and replay](h4.md) |
+| [H4 Slow consensus](https://github.com/jesuisjony/fomo/issues/44) | Scored with observed signers and senders | -99.23% | -86.83% | -95.61% | 0 | Undefined | 86.83% | FAIL | [Coverage and replay](h4.md) |
 
-**No promotion.** H1 lacks historical coverage. H2 and H3 missed the return and trade count gates. H4 lacks historical activity by participant. No hypothesis cleared every check. The [paper runner](h4.md#forward-paper-tracking) stays idle.
+**No promotion.** H1 lacks historical coverage. H2 and H3 missed the return and trade count gates. H4 failed every gate check. No hypothesis cleared every check. The [paper runner](h4.md#forward-paper-tracking) stays idle.
 
 All three net returns must exceed zero. The held-out 60s run needs at least 20 closed trades, a top token share below 50%, and drawdown at most 25%. Link each result to its script, dataset digest, source, retrieval time, and full report. Explain every failed check before moving on.
 
+## H4 frozen pool replay
+
+**FAIL.** The [frozen replay](h4.py) used 283,796 buys and sells from October 25, 2026 at 00:00 UTC to December 24 at 00:00 UTC, exclusive. MEW, POPCAT, BRETT and DEGEN each had activity on all 60 days. The holdout began November 24 at 00:00 UTC.
+
+All three required returns were negative. At 60 seconds the holdout had no closed trades against a minimum of 20. All five entries had unknown exits. The evaluator wrote them off, so drawdown exceeded 25% and profit concentration was undefined. These are simulated write-offs. See the [coverage limits and results by chain](h4.md).
+
+The Round 1 H2 manifest SHA-256 in Base64 is `hV/AeboLxL3Wz+F8c3WRpd1t0UDugZhjY6j6utXP0ZE=`. The private activity SHA-256 in Base64 is `cNM3SfF59zUsQML6pGbk8/1OQxRNe0vFYVpKLbWcW5Y=`.
+
 ## Retrospective Solana coverage
 
-**H1 and H4 remain unscored.** The frozen gate and replay rules are unchanged. Neither hypothesis qualifies for promotion.
+**H1 remains unscored.** Discovery did not supply the inputs below.
 
 The Helius discovery archive covers 2026-10-28 00:00 UTC through 2026-12-27 00:00 UTC, exclusive. All 60 daily files contain records within their bounds. We found 50,133 distinct PumpSwap pools and zero matching legacy Raydium creations. The verified discovery manifest SHA-256 is
 `b2e1d24020a95549` `4c6814c7b05cfbef` `3f347cf2c2205d85` `68edf41b2cb71fe2`.
@@ -50,7 +58,7 @@ The updated PumpSwap pilot covers the same two pools and UTC bounds as the origi
 `f9ae102dd529453a` `88114f1a10f4b52f` `1bd8658336786f50` `e824b07dba92852e`.
 
 - [H1](h1.md) still needs complete minute histories, normalized historical reserves and contemporaneous top-ten holder shares through the eligible first week. Pool transactions do not enumerate all holders. We also lack the matching Base graduation cohort and histories.
-- [H4](h4.md) still needs pre-vetted participant buys and sells across both halves of the frozen H2 window. None of the discovered pool addresses matched the frozen MEW or POPCAT pool. The frozen window starts and ends three days earlier. A new graduation cannot replace a frozen pool. No Base activity was collected for H4.
+- The [H4 replay](#h4-frozen-pool-replay) used the original pools independently of graduation discovery.
 
 ### Repeat discovery
 
@@ -66,7 +74,7 @@ Set `ARCHIVE` to the window directory under the configuration-specific cache dir
 
 ## Solana backfill pilot
 
-**H1 and H4 remain unscored.** On 2026-12-26 UTC, Helius returned two distinct PumpSwap pool creations for Pump migrations from 2026-12-25 00:00 through 00:05 UTC, exclusive. We kept both without filtering on current liquidity. Later pool deaths remain unknown. This pilot covers no legacy Raydium migrations.
+**The pilot alone could not score H1 or H4.** On 2026-12-26 UTC, Helius returned two distinct PumpSwap pool creations for Pump migrations from 2026-12-25 00:00 through 00:05 UTC, exclusive. We kept both without filtering on current liquidity. Later pool deaths remain unknown. This pilot covers no legacy Raydium migrations.
 
 GeckoTerminal returned seven complete 15-minute candles and two hourly candles across the pools before 02:00 UTC. Helius returned 601 swaps in the first minute of each pool combined. The SHA-256 of the verified `SHA256SUMS` file, in four consecutive hex groups, is
 `555a38813744bbd6` `94a087eae17cae67` `2e7d893d99abec18` `d3cb93141988b21c`.
