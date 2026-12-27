@@ -11,16 +11,18 @@ DAY = 86400
 
 def metrics(result):
     contributions = defaultdict(float)
-    for chain, token, pnl in result.trades:
+    for chain, token, pnl in result.realized:
         contributions[chain, token] += pnl
-    count = len(result.trades)
+    count = len(result.realized)
     total = sum(contributions.values())
     net = result.equity[-1] - 1
     daily = [b / a - 1 if a else 0 for a, b in zip(result.equity, result.equity[1:])]
     deviation = stdev(daily) if len(daily) > 1 else 0
     return {
         "trades": count,
-        "win_rate": sum(pnl > 0 for _, _, pnl in result.trades) / count if count else None,
+        "audit": dict(result.audit, exit_coverage=count / result.audit["fills"]
+                      if result.audit["fills"] else None),
+        "win_rate": sum(pnl > 0 for _, _, pnl in result.realized) / count if count else None,
         "net_return": net,
         "sharpe": sqrt(365) * fmean(daily) / deviation if deviation else None,
         "drawdown": result.drawdown,

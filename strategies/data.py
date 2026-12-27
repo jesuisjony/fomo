@@ -56,6 +56,12 @@ class Bar:
     liquidity: float
     fee_bps: float
     gas_bps: float
+    observed_zero: bool = False
+    hourly_reference: bool = False
+
+    @property
+    def padded(self):
+        return self.volume == 0 and not self.observed_zero
 
 
 def _url(chain, address):
@@ -162,6 +168,7 @@ def _rows(pool, start, end, folder, record):
     if proxy:
         if proxy.hourly_reference:
             return [[t + 3540, *rows[t]] for t in sorted(rows)]
+        record["observed_zero"] = sorted(t for t, values in rows.items() if values[4] == 0)
         return _volume_rows(rows, end, proxy.unit)
     return [[t, *rows[t]] for t in sorted(rows)]
 
@@ -240,6 +247,10 @@ def load(path):
     for pool in json.loads(payload)["pools"]:
         if "unavailable" in pool:
             raise ValueError(f"Incomplete cohort: {pool['unavailable']}")
-        bars.extend(Bar(pool["chain"], pool["token"], *row, pool["fee_bps"], pool["gas_bps"])
+        observed_zero = set(pool.get("observed_zero", ()))
+        hourly = pool.get("hourly_reference", False)
+        bars.extend(Bar(pool["chain"], pool["token"], *row, pool["fee_bps"], pool["gas_bps"],
+                        row[5] == 0 and ("volume_unit" not in pool or hourly or row[0] in observed_zero),
+                        hourly)
                     for row in pool["rows"])
     return tuple(sorted(bars, key=lambda bar: (bar.time, bar.chain, bar.token)))

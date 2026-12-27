@@ -1,7 +1,9 @@
 import unittest
+from dataclasses import replace
 
 from strategies.data import Bar
-from strategies.gate import DAY, evaluate, promotion
+from strategies.gate import DAY, evaluate, promotion, replay_window
+from test_engine import candle
 
 
 class GateTests(unittest.TestCase):
@@ -58,3 +60,41 @@ class GateTests(unittest.TestCase):
             self.assertAlmostEqual(test["top_share"], 1 / 3)
             self.assertEqual(test["win_rate"], 1)
             self.assertGreater(test["sharpe"], 0)
+
+
+class SparseReplayTests(unittest.TestCase):
+    def replay(self, bars, signals):
+        def on_close(minute):
+            time = minute[0].time
+            return [("base", "A", signals[time])] if time in signals else []
+
+        return replay_window(bars, 0, 300, lambda: on_close)[60]
+
+    def test_padding_cannot_fill_a_delayed_buy(self):
+        bars = [candle(i) for i in range(5)]
+        bars[2] = replace(bars[2], volume=0)
+        report = self.replay(bars, {0: True})
+        self.assertEqual(report["trades"], 0)
+        self.assertEqual(report["audit"]["padding"], 1)
+        self.assertEqual(report["audit"]["observed_quotes"], 4)
+        self.assertEqual(report["audit"]["cancellations"], 1)
+
+    def test_missing_exit_is_neither_a_loss_nor_a_mark(self):
+        report = self.replay([candle(i) for i in range(4)], {0: True, 120: False})
+        self.assertEqual(report["trades"], 0)
+        audit = report["audit"]
+        self.assertEqual(audit["gaps"], 1)
+        self.assertEqual(audit["unknown_exits"], 1)
+        self.assertEqual(audit["confirmed_losses"], 0)
+        self.assertEqual(audit["marks"], 0)
+        self.assertEqual(audit["exit_coverage"], 0)
+
+    def test_terminal_mark_and_confirmed_loss(self):
+        bars = [candle(i) for i in range(5)]
+        mark = self.replay(bars, {0: True})
+        self.assertEqual(mark["trades"], 0)
+        self.assertEqual(mark["audit"]["marks"], 1)
+        bars[-1] = candle(4, liquidity=0)
+        loss = self.replay(bars, {0: True})
+        self.assertEqual(loss["trades"], 1)
+        self.assertEqual(loss["audit"]["confirmed_losses"], 1)

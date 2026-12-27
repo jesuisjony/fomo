@@ -28,6 +28,11 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(bars[1441].liquidity, 0)
         self.assertEqual(bars[1442].liquidity, 100)
 
+    def test_observed_zero_volume_is_distinct_from_padding(self):
+        bars = self.fetch([[0, 1, 1, 1, 1, 0]], 120)
+        self.assertFalse(bars[0].padded)
+        self.assertTrue(bars[1].padded)
+
     def test_hourly_regime_price_first_visible_at_hour_close(self):
         bars = self.fetch([[0, 1, 2, 1, 2, 7]], 3600, True)
         self.assertEqual([b.time + 60 for b in bars], [3600])
