@@ -1,0 +1,19 @@
+{
+  "study": "round3",
+  "commit": "3d79bcaac6edddb10f317c8d44d9747570bc33df",
+  "command": "python3 -m research.sprint.round3",
+  "data_sources": [
+    "GeckoTerminal Round 2 pool and reference snapshots"
+  ],
+  "start_date": "2026-10-27",
+  "end_date": "2026-12-25",
+  "holdout_used": true,
+  "artifacts": [
+    {
+      "file": "comparison.jsonl",
+      "size_bytes": 25639,
+      "sha256": "547a321f2fb6b238b6a73e90679bdc39e9d588c57a68dd229441b97ef598b873",
+      "storage_ref": "local/66/comparison.jsonl"
+    }
+  ]
+}

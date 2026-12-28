@@ -1,6 +1,8 @@
 import re, subprocess, sys
 
 PUBLIC_CONSTANTS = {
+    "547a321f2fb6b238b6a73e90679bdc39e9d588c57a68dd229441b97ef598b873": "round3 artifact SHA-256",
+    "8d2c274a17343a7c214caf196bfce5b18a0c3d82549f681c11358d05083e9244": "round3-fixture artifact SHA-256",
     "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "Solana USDC mint",
     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef": "ERC-20 Transfer event topic",
     "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb": "gitleaks 8.30.1 linux_x64 sha256",
