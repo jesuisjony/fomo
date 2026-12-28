@@ -1,6 +1,7 @@
 import re, subprocess, sys
 
 PUBLIC_CONSTANTS = {
+    "573e0dd9a989194122a8d3b6c5568ca85be4ac3b54a2dc22de25df7325bb2207": "h4-exits artifact SHA-256",
     "547a321f2fb6b238b6a73e90679bdc39e9d588c57a68dd229441b97ef598b873": "round3 artifact SHA-256",
     "8d2c274a17343a7c214caf196bfce5b18a0c3d82549f681c11358d05083e9244": "round3-fixture artifact SHA-256",
     "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "Solana USDC mint",

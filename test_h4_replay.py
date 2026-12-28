@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from research.sprint.h4 import run
+from research.sprint.h4_exits import reconcile
 
 
 class ParticipantSettlement(TestCase):
@@ -45,3 +46,19 @@ class ParticipantSettlement(TestCase):
     def test_receipt_cannot_be_reused_across_fills(self):
         with self.assertRaises(ValueError):
             self.audit([dict(id="same", confirmed=True, event=e) for e in (self.buy, self.sell)])
+
+
+class ExitEvidence(TestCase):
+    def test_confirmed_loss_is_already_a_realized_trade(self):
+        audit = dict(fills=3, unknown_exits=1, confirmed_losses=1, marks=1,
+                     gaps=0, padding=1, observed_quotes=8)
+        result = reconcile(dict(trades=1, audit=audit))
+        self.assertEqual(result["realized"], 1)
+        self.assertEqual(result["padded_exits"], 1)
+
+    def test_ambiguous_or_incomplete_counts_block_attribution(self):
+        audit = dict(fills=1, unknown_exits=1, marks=0, gaps=1)
+        with self.assertRaisesRegex(ValueError, "gaps"):
+            reconcile(dict(trades=0, audit=audit))
+        with self.assertRaisesRegex(ValueError, "Unreconciled"):
+            reconcile(dict(trades=1, audit=audit))

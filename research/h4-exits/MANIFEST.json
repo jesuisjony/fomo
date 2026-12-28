@@ -1,0 +1,19 @@
+{
+  "study": "h4-exits",
+  "commit": "629904570de9cf5afb05e97882ddbeb416c17416",
+  "command": "python3 -m research.sprint.h4_exits",
+  "data_sources": [
+    "Frozen H4 reports and participant activity from Fomo PR 65"
+  ],
+  "start_date": "2026-11-24",
+  "end_date": "2026-12-23",
+  "holdout_used": true,
+  "artifacts": [
+    {
+      "file": "exits.json",
+      "size_bytes": 534,
+      "sha256": "573e0dd9a989194122a8d3b6c5568ca85be4ac3b54a2dc22de25df7325bb2207",
+      "storage_ref": "local/67/exits.json"
+    }
+  ]
+}
