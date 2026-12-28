@@ -24,3 +24,16 @@ No promotion. Keep the gate unchanged. Training and test at 60 seconds
 and test at 300 seconds must each return above zero. Test at 60 seconds
 also requires at least 20 closed trades, top share below 50% and drawdown
 at most 25%.
+
+## Replay status
+
+Run `python3 -m research.sprint.round3` with the private
+[Round 2 inputs](scoreboard.md#round-2-replay). The output pairs each
+current baseline with the filtered report. No fresh holdout or frozen
+input files were available here. Market comparison remains unscored.
+
+The [fixture manifest](../round3-fixture/MANIFEST.json) covers only
+`python3 test_round3.py`. It runs all three strategies on flat synthetic
+bars for the first two days of each half. The window starts at Unix epoch.
+It checks integration only. The holdout flag stays true because the target
+market split was already used. Private artifacts remain local under D24.
