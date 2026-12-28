@@ -1,5 +1,12 @@
 # Memecoin sprint scoreboard
 
+## Round 3
+
+**Retrospective FAIL.** Only H5 improved both return and unknown exits
+per fill at both delays. It closed one holdout trade at 60 seconds.
+H2 and H3 closed none. All three failed every gate check.
+[Protocol, matched baselines and evidence](round3.md). No paper promotion.
+
 ## Round 2
 
 **No paper promotion.** All three strategies lost on the [32-pool holdout](universe_round2.md) at both delays. The paper runner stays idle.
