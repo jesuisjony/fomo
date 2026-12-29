@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+
+ENV FOMO_C1_DIR=/data FOMO_C1_REQUIRE_STATE=1
+WORKDIR /app
+COPY scripts/c1_paper.py .
+CMD ["python", "c1_paper.py", "--once"]
