@@ -8,6 +8,7 @@ Signal = tuple[int, str, str, bool]
 Trade = tuple[str, str, float]
 SLOTS = 3
 MINUTE = 60
+STALE_MINUTES = 5
 DAY = 86400
 
 
@@ -24,6 +25,7 @@ class Result:
 class Position:
     basis: float
     quantity: float
+    last: Bar
 
 
 def _swap(value: float, bar: Bar) -> float:
@@ -52,7 +54,8 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
 
     audit = dict(observed_quotes=len(prices) - padding, padding=padding,
                  gaps=len(pools) * ((end - start) // MINUTE) - len(prices),
-                 cancellations=0, confirmed_losses=0, marks=0, unknown_exits=0, fills=0)
+                 cancellations=0, confirmed_losses=0, marks=0, unknown_exits=0,
+                 stale_exits=0, fills=0)
 
     orders = {}
     for close, chain, token, enter in signals:
@@ -84,12 +87,18 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
             realized.append(trade)
 
     for time in range(start, end, MINUTE):
-        for key in list(positions):
+        for key, position in list(positions.items()):
             bar = prices.get((time, *key))
             if bar is None:
-                liquidate(key, 0.0, "unknown_exits")
-            elif bar.liquidity <= 0 or bar.open <= 0:
+                continue
+            quiet_minutes = (time - position.last.time) // MINUTE - 1
+            if bar.liquidity <= 0 or bar.open <= 0:
                 liquidate(key, 0.0, "confirmed_losses")
+            elif quiet_minutes > STALE_MINUTES:
+                price = bar.low if adverse else bar.open
+                liquidate(key, _swap(position.quantity * price, bar), "stale_exits")
+            else:
+                positions[key] = Position(position.basis, position.quantity, bar)
 
         for enter, chain, token in sorted(orders.get(time, ())):
             key = chain, token
@@ -102,7 +111,7 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
                     continue
                 basis = cash / (SLOTS - len(positions))
                 price = bar.high if adverse else bar.open
-                positions[key] = Position(basis, _swap(basis, bar) / price)
+                positions[key] = Position(basis, _swap(basis, bar) / price, bar)
                 cash -= basis
                 audit["fills"] += 1
             elif key in positions:
@@ -111,13 +120,14 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
 
         equity = cash
         for key, position in list(positions.items()):
-            bar = prices[time, *key]
-            price = bar.low if adverse and time + MINUTE == end else bar.close
+            bar = position.last
+            if bar.close <= 0:
+                liquidate(key, 0.0, "confirmed_losses")
+                continue
+            price = bar.low if adverse and bar.time + MINUTE == end else bar.close
             proceeds = _swap(position.quantity * price, bar)
             equity += proceeds
-            if bar.close <= 0:
-                liquidate(key, proceeds, "confirmed_losses")
-            elif time + MINUTE == end:
+            if time + MINUTE == end:
                 liquidate(key, proceeds, "marks")
 
         peak = max(peak, equity)

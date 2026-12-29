@@ -79,14 +79,15 @@ class SparseReplayTests(unittest.TestCase):
         self.assertEqual(report["audit"]["observed_quotes"], 4)
         self.assertEqual(report["audit"]["cancellations"], 1)
 
-    def test_missing_exit_is_neither_a_loss_nor_a_mark(self):
+    def test_missing_final_exit_cancels_order_and_marks_holding(self):
         report = self.replay([candle(i) for i in range(4)], {0: True, 120: False})
         self.assertEqual(report["trades"], 0)
         audit = report["audit"]
         self.assertEqual(audit["gaps"], 1)
-        self.assertEqual(audit["unknown_exits"], 1)
+        self.assertEqual(audit["unknown_exits"], 0)
         self.assertEqual(audit["confirmed_losses"], 0)
-        self.assertEqual(audit["marks"], 0)
+        self.assertEqual(audit["marks"], 1)
+        self.assertEqual(audit["cancellations"], 1)
         self.assertEqual(audit["exit_coverage"], 0)
 
     def test_terminal_mark_and_confirmed_loss(self):

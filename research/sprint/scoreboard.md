@@ -1,5 +1,47 @@
 # Memecoin sprint scoreboard
 
+## Fixed engine
+
+**H2, H3 and H5 still fail.** Each lost less on the same [Round 2 split](#round-2-replay)
+than its [Round 3 baseline](round3.md#retrospective-results). All three passed
+drawdown. Only H5 cleared the trade minimum. None passed any return check.
+Top-token share is undefined because realized profit was negative in each test.
+
+| Strategy | Train 60s | Test 60s | Test 300s | Closed | Top share | Max drawdown | Unknown exits | Confirmed losses | Stale exits | Marks | Gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| H2 | -21.35% | -18.37% | -17.18% | 11 | N/A | 23.08% | 0 | 0 | 10 | 0 | FAIL |
+| H3 | 0.00% | -0.13% | -0.48% | 1 | N/A | 0.77% | 0 | 0 | 1 | 0 | FAIL |
+| H5 | -11.99% | -14.87% | -12.31% | 31 | N/A | 17.51% | 0 | 0 | 20 | 1 | FAIL |
+
+The first three columns after strategy show net returns. All other metrics
+use the combined 60s test. The unchanged gate requires positive returns in
+all three runs, at least 20 closed trades, top share below 50% and drawdown
+at most 25%. This retrospective replay used the unfiltered strategies once.
+No strategy advances to paper trading.
+
+| Published baseline | Train 60s | Test 60s | Test 300s | Closed 60s | Unknown exits 60s | Max drawdown 60s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Round 3 H2 | -97.07% | -98.84% | -98.27% | 0 | 11 | 98.85% |
+| Round 3 H3 | 0.00% | -33.33% | -33.33% | 0 | 1 | 33.45% |
+| Round 3 H5 | -99.96% | -100.00% | -100.00% | 1 | 26 | 100.00% |
+| H4 | -99.23% | -86.83% | -95.61% | 0 | 5 | 86.83% |
+
+**H4 was not re-scored.** The original price cache and cohort manifest
+remain unavailable. The [H4 exit audit](h4.md) explains the historical
+write-offs. A new download or another window would change the comparison.
+
+### How the engine handles quiet minutes
+
+The [engine](../../strategies/engine.py) carries the last traded close,
+liquidity and costs through padding and gaps. Five quiet minutes match
+the longest gate delay. This gives a delayed order one full delay interval
+before the holding becomes stale. We chose this limit before the replay.
+After more than five quiet minutes, the first valid quote triggers a sale
+at the open, or the low for H3, with normal costs. That sale counts as
+closed. An observed nonpositive open, liquidity or held close confirms
+a loss. A quiet holding at the split or end remains a mark and contributes
+only to equity and drawdown.
+
 ## Round 3
 
 **Retrospective FAIL.** Only H5 improved both return and unknown exits
