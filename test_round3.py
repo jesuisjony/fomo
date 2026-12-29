@@ -26,7 +26,10 @@ class Continuity(unittest.TestCase):
         bars = [replace(self.bar, time=t) for t in (split - 60, split, split + 120, split + 360)]
         report = compare(bars, 0, split * 2, lambda _: lambda: lambda m: [self.entry])
         for delay in (60, 300):
-            self.assertEqual(report["baseline"]["test"][delay]["unknown_rate"], 1)
+            baseline = report["baseline"]["test"][delay]
+            self.assertEqual(baseline["unknown_rate"], 0)
+            self.assertEqual(baseline["audit"]["marks"], 1)
+            self.assertEqual(baseline["trades"], 0)
             self.assertIsNone(report["filtered"]["test"][delay]["unknown_rate"])
         self.assertIsNone(report["supported"])
 
