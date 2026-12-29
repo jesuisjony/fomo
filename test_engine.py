@@ -45,13 +45,46 @@ class SimulationTests(unittest.TestCase):
         self.assertAlmostEqual(result.trades[0][2], received - 1 / 3)
         self.assertAlmostEqual(result.equity[-1], 2 / 3 + received)
 
-    def test_missing_or_dead_pool_writes_off_position_before_recovery(self):
-        for loss in ([], [candle(3, liquidity=0)], [replace(candle(3), close=0, low=0)]):
-            bars = [candle(i) for i in range(3)] + loss + [candle(4, 10)]
+    def test_observed_dead_pool_writes_off_position_before_recovery(self):
+        for loss in (replace(candle(3), open=0), candle(3, liquidity=0),
+                     replace(candle(3), close=0, low=0)):
+            bars = [candle(i) for i in range(3)] + [loss, candle(4, 10)]
             result = simulate(bars, [BUY, SELL], 0, 300, 60)
             self.assertEqual(result.trades, (("base", "A", -1 / 3),))
             self.assertAlmostEqual(result.drawdown, 1 / 3)
             self.assertAlmostEqual(result.equity[-1], 2 / 3)
+            self.assertEqual(result.audit["confirmed_losses"], 1)
+            self.assertEqual(result.realized, result.trades)
+
+    def test_quiet_boundary_carries_last_close_and_costs_even_when_stale(self):
+        bars = [candle(0), candle(1), replace(candle(2, 2, liquidity=4, fee=100), close=1.5)]
+        for quiet in (1, 6):
+            padding = [replace(candle(i, 9, liquidity=0), volume=0) for i in range(3, 3 + quiet)]
+            for gap in ([], padding):
+                result = simulate(bars + gap, [BUY], 0, (3 + quiet) * 60, 0)
+                net = 1.5 / 3 * 0.99
+                self.assertAlmostEqual(result.equity[-1], 2 / 3 + net / (1 + net / 2))
+                self.assertEqual(result.drawdown, 0)
+                self.assertEqual(result.audit["marks"], 1)
+                self.assertEqual(result.audit["unknown_exits"], 0)
+                self.assertEqual(result.realized, ())
+
+    def test_five_quiet_minutes_allow_later_strategy_exit(self):
+        bars = [candle(0), candle(1), candle(7, 2), candle(13, 2), candle(14, 3)]
+        result = simulate(bars, [BUY, (840, "base", "A", False)], 0, 900, 0)
+        self.assertAlmostEqual(result.realized[0][2], 2 / 3)
+        self.assertEqual(result.audit["stale_exits"], 0)
+        self.assertEqual(result.drawdown, 0)
+
+    def test_six_quiet_minutes_force_sale_on_first_trade_after_costs(self):
+        bars = [candle(0), candle(1), replace(candle(8, 2, fee=100, liquidity=4), low=1, close=1.5), candle(9, 9)]
+        for gap in ([], [replace(candle(i), volume=0) for i in range(2, 8)]):
+            for adverse, price in ((False, 2), (True, 1)):
+                result = simulate(bars + gap, [BUY], 0, 600, 0, adverse=adverse)
+                net = price / 3 * 0.99
+                self.assertEqual(result.audit["stale_exits"], 1)
+                self.assertEqual(len(result.realized), 1)
+                self.assertAlmostEqual(result.realized[0][2], net / (1 + net / 2) - 1 / 3)
 
     def test_no_fills_cross_window_or_use_missing_signal_bars(self):
         bars = [candle(0), candle(2), candle(3)]
