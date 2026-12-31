@@ -22,10 +22,20 @@ class Result:
 
 
 @dataclass(frozen=True)
+class ExitRules:
+    target: float
+    stop: float
+    duration: int
+    cooldown: int
+
+
+@dataclass(frozen=True)
 class Position:
     basis: float
     quantity: float
     last: Bar
+    entered: int
+    price: float
 
 
 def _swap(value: float, bar: Bar) -> float:
@@ -36,7 +46,7 @@ def _swap(value: float, bar: Bar) -> float:
 
 
 def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
-             start: int, end: int, delay: int, *, adverse=False) -> Result:
+             start: int, end: int, delay: int, *, adverse=False, exits: ExitRules | None = None) -> Result:
     if start >= end or delay < 0 or any(t % MINUTE for t in (start, end, delay)):
         raise ValueError("Expected an increasing minute window and nonnegative minute delay")
 
@@ -73,6 +83,7 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
     drawdown = 0.0
     daily = [cash]
     positions = {}
+    blocked_until = {}
     trades = []
     realized = []
 
@@ -94,11 +105,18 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
             quiet_minutes = (time - position.last.time) // MINUTE - 1
             if bar.liquidity <= 0 or bar.open <= 0:
                 liquidate(key, 0.0, "confirmed_losses")
-            elif quiet_minutes > STALE_MINUTES:
+                continue
+            stale = quiet_minutes > STALE_MINUTES
+            stopped = exits and bar.open <= position.price * exits.stop
+            if stopped:
+                blocked_until[key] = time + exits.cooldown
+            if stale or stopped or (exits and (
+                    bar.open >= position.price * exits.target or time >= position.entered + exits.duration)):
                 price = bar.low if adverse else bar.open
-                liquidate(key, _swap(position.quantity * price, bar), "stale_exits")
+                liquidate(key, _swap(position.quantity * price, bar), "stale_exits" if stale else None)
             else:
-                positions[key] = Position(position.basis, position.quantity, bar)
+                positions[key] = Position(position.basis, position.quantity, bar,
+                                          position.entered, position.price)
 
         for enter, chain, token in sorted(orders.get(time, ())):
             key = chain, token
@@ -107,11 +125,13 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
                 audit["cancellations"] += 1
                 continue
             if enter:
+                if time < blocked_until.get(key, start):
+                    continue
                 if key in positions or len(positions) == SLOTS or cash <= 0:
                     continue
                 basis = cash / (SLOTS - len(positions))
                 price = bar.high if adverse else bar.open
-                positions[key] = Position(basis, _swap(basis, bar) / price, bar)
+                positions[key] = Position(basis, _swap(basis, bar) / price, bar, time, price)
                 cash -= basis
                 audit["fills"] += 1
             elif key in positions:
