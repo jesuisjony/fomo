@@ -168,3 +168,40 @@ Pass the verified minute bars and UTC Unix bounds to `strategies.gate.evaluate(b
 Both halves start flat. Both delays replay the same signals at the delayed minute open unless a hypothesis specifies adverse fills. Each free slot receives an equal share of remaining cash, with three slots in total. The engine deducts overhead and pool fees on each side. It estimates constant-product impact from half the pool liquidity on the quote side. A missing held bar or lost liquidity writes off the position. The last close liquidates remaining positions after costs.
 
 The report includes standalone chain replays of the same signals. Sharpe uses daily net returns, zero carry and a 365-day year. A constant series has no Sharpe. Drawdown uses minute closing liquidation values. Top share divides the largest chain-token net contribution by total net profit.
+
+## Multi-day failed-breakdown reclaim (#75)
+
+**Blocked before scoring.** We lack a verifiable Solana and Base pool list
+as of May 31, 2026 at 00:00 UTC. The [December search](universe_round2.md#selection)
+can omit pools that died. No roster digest, coverage, returns, exit counts
+or gate verdict are available. The window remains unused.
+
+### Frozen rule
+
+Start flat with empty history on May 31 and June 30 at midnight UTC.
+Stop before July 30. After seven days in each half, compare each completed
+UTC hour's last observed close with the minimum observed hourly close in
+the preceding seven days. Ignore empty hours and padding.
+
+Keep each strict new low's prior minimum for the next 24 hours, inclusive.
+The first later close at least 2% above that minimum qualifies if hourly
+volume meets the median of positive hourly volumes in the preceding
+24 hours. Skip an empty baseline. Combine simultaneous reclaims into
+one signal per token. The engine cancels orders without a real final
+signal minute or delayed quote.
+
+Replay identical entries at 60 and 300 seconds with three equal slots
+and standard fills. At the first observed minute open up 15%, down 8%
+or at least 72 hours after the fill, sell at that open with normal costs.
+A stop blocks fills for that token for seven days, including when a stale
+recovery also hits the stop. Keep the [fixed engine](#fixed-engine)
+stale exits, marks, confirmed losses and gate. No promotion or C1 change.
+
+### Resume
+
+Verify the opening roster's provenance and retain every pool, including
+those that later died. Freeze the private [manifest](universe_round2.md#reproduce-the-snapshot)
+and record its SHA-256 before scoring. Call
+`research.sprint.reclaim.replay(manifest_path, digest)` with a private
+`pathlib.Path`. Unavailable pools block scoring. Publish only the digest,
+aggregate coverage and combined metrics in the fixed engine table format.
