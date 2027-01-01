@@ -10,7 +10,7 @@ python3 -I test_paper_ledger.py
 python3 -m unittest test_paper_replay
 python3 -m unittest test_paper_forward
 python3 -m unittest test_c1_paper
-python3 -m unittest test_reclaim
+python3 -m unittest test_reclaim test_broadening
 python3 -m unittest test_archive test_backfill_solana test_solana_bars test_solana_history test_data test_engine test_gate test_h1 test_h1_replay test_h2 test_h2_replay test_h3 test_h3_replay test_h4 test_h4_replay test_h5 test_round3 test_sprint_forward
 python3 -I test_intent.py
 python3 -I test_spot.py

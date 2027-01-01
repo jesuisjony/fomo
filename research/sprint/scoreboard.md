@@ -205,3 +205,45 @@ and record its SHA-256 before scoring. Call
 `research.sprint.reclaim.replay(manifest_path, digest)` with a private
 `pathlib.Path`. Unavailable pools block scoring. Publish only the digest,
 aggregate coverage and combined metrics in the fixed engine table format.
+
+## Participation broadening (#76)
+
+**Blocked before scoring.** The cached snapshots start in October. The
+[December search](universe_round2.md#selection) can omit pools that died.
+Neither establishes membership on March 31. No roster digest or coverage
+is available. Train and test returns at both delays, closed trades, top-token
+share, maximum drawdown, stale exits, confirmed losses, marks and the gate
+verdict remain unreported. No promotion or C1 change.
+
+### Frozen rule
+
+The specified UTC endpoints span 61 days despite the issue's 60-day
+description. Keep March 31, 2026 inclusive and May 31 exclusive. Split at
+April 30 12:00 UTC. Start each half flat with empty history.
+
+At each completed hour, divide each pool's trailing 24-hour volume by
+the combined volume across both chains. Exclude references and padding.
+Empty hours contribute zero volume. A zero denominator resets history.
+Compare the previous share with the median of its preceding 168 shares
+and the current share with the linearly interpolated 75th percentile
+of its preceding 168 shares. Require the former at or below its median
+and the latter at or above its threshold.
+
+Use observed hourly closes at both ends of each 24-hour return. Require
+a pool return above zero and below 15%. Require SOL on Solana or ETH on
+Base to return at least -6%. Rank simultaneous entries by absolute share
+increase since the previous hour, largest first. Break ties by chain and
+token. Replay the same signals at 60 and 300 seconds with three equal
+slots and one position per token. Keep the [fixed engine](#fixed-engine)
+quote checks, costs, stale exits and gate. Exit at the first observed
+open up 12%, down 10% or 72 hours after entry. Apply no cooldown.
+
+### Resume
+
+Verify both chains' opening membership from dated evidence. Keep pools
+that later died. Freeze a private [manifest](universe_round2.md#reproduce-the-snapshot)
+with one pool per chain and token plus SOL and ETH reference rows.
+Record its SHA-256 before scoring. Call
+`research.sprint.broadening.replay(manifest_path, digest)` with a private
+`pathlib.Path`. Unavailable pools block scoring. Publish only the digest,
+aggregate coverage and combined metrics here.
