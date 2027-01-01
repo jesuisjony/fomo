@@ -46,7 +46,9 @@ def _swap(value: float, bar: Bar) -> float:
 
 
 def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
-             start: int, end: int, delay: int, *, adverse=False, exits: ExitRules | None = None) -> Result:
+             start: int, end: int, delay: int, *, adverse=False,
+             exits: ExitRules | None = None,
+             priorities: dict[tuple[int, str, str], float] | None = None) -> Result:
     if start >= end or delay < 0 or any(t % MINUTE for t in (start, end, delay)):
         raise ValueError("Expected an increasing minute window and nonnegative minute delay")
 
@@ -77,7 +79,8 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
             if any(b is None or min(b.open, b.close, b.liquidity) <= 0 for b in pending):
                 audit["cancellations"] += 1
                 continue
-        orders.setdefault(close + delay, set()).add((enter, chain, token))
+        priority = priorities[close, chain, token] if priorities and enter else 0
+        orders.setdefault(close + delay, set()).add((enter, -priority, chain, token))
 
     cash = peak = 1.0
     drawdown = 0.0
@@ -118,7 +121,7 @@ def simulate(bars: Iterable[Bar], signals: Iterable[Signal],
                 positions[key] = Position(position.basis, position.quantity, bar,
                                           position.entered, position.price)
 
-        for enter, chain, token in sorted(orders.get(time, ())):
+        for enter, _, chain, token in sorted(orders.get(time, ())):
             key = chain, token
             bar = prices.get((time, *key))
             if not bar or bar.liquidity <= 0 or bar.open <= 0:
